@@ -45,7 +45,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuI
         case .zero: scale.rezero(); log.append("\(now),space,,,,\n")
         case .units: view.unit = view.unit == .g ? .oz : .g; store.set(view.unit.rawValue, forKey: "unit")
         case .save:
-            guard let g = scale.last else { say("Nothing to save yet. Wait for a steady reading"); return }
+            guard let g = scale.last ?? (scale.steady && !scale.empty ? scale.grams : nil) else { say("Nothing to save yet. Wait for a steady reading"); return }
             view.saved.append(g); store.set(view.saved, forKey: "saved"); say("Saved \(view.unit.text(g)) \(view.unit.rawValue)")
         case .calibrate:
             guard view.on, let raw = scale.calibrationReading else { say("Weigh something you know first, 20 g or more. Ten US nickels are 50 g"); return }

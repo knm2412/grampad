@@ -39,11 +39,12 @@ final class ScaleView: NSView {
         if entry != nil { return "What does it really weigh?" }
         if let note { return note }
         guard on else { return "Press Space or click to start" }
-        if scale.zeroing { return "Zeroing. Hands off the trackpad" }
+        if scale.zeroing { return scale.finger ? "Lift your finger to zero" : "Zeroing" }
         if scale.grams > Scale.heavy { return "Too heavy. Take it off the trackpad" }
-        if scale.empty { return "Put something on the trackpad" }
+        if scale.finger { return "Put the item on, then lift your finger" }
+        if scale.empty { return "Hold one finger on the trackpad" }
         if scale.steady { return scale.grams < 0 ? "Below zero. Press Space to zero again" : "Steady" }
-        return scale.finger ? "Settling. Let go of the trackpad" : "Settling"
+        return "Settling"
     }
     override func accessibilityValue() -> Any? { "\(headline). \(unit.text(scale.grams)) \(unit == .g ? "grams" : "ounces")" }
 
@@ -79,7 +80,7 @@ final class ScaleView: NSView {
         number.draw(at: NSPoint(x: m - 6, y: foot - font.ascender)); mark.draw(at: NSPoint(x: m + size.width + 4, y: foot - small.ascender))
 
         // Settling bar, then how much the reading wobbles
-        let good = scale.steady && scale.grams >= Scale.smallest, p = scale.progress
+        let good = scale.steady && !scale.finger && scale.grams >= Scale.smallest, p = scale.progress
         if entry != nil { text("Type grams, then Return. Esc cancels", 15, .medium).draw(at: NSPoint(x: m, y: 228)) }
         else if on, scale.empty, !scale.zeroing, let last = scale.last { text("Last: \(unit.text(last)) \(unit.rawValue). Return saves it", 15, .medium).draw(at: NSPoint(x: m, y: 228)) }
         else if on, p > 0 {

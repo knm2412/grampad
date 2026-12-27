@@ -10,6 +10,9 @@ public struct Force { public var grams: Double, x: Double, y: Double
     public init(grams: Double, x: Double, y: Double) { self.grams = grams; self.x = x; self.y = y } }
 
 /// Turns raw force into a weight. Works like a kitchen scale: it only zeroes when asked.
+///
+/// The trackpad sleeps until it senses something like skin, so a finger has to wake it. It then keeps reporting for a few
+/// hundredths of a second after the finger lifts, when only the item presses. That moment gives the weight.
 public final class Scale {
     static let settle = 0.8         // seconds of calm before a reading counts as steady
     static let keep = 1.5           // seconds averaged into a steady reading
@@ -22,23 +25,29 @@ public final class Scale {
     public private(set) var zeroing = false
     /// Multiplies the trackpad's numbers. 1 until the user calibrates.
     public var factor = 1.0
-    private var samples: [(t: Double, raw: Double)] = [], calmFrom = 0.0, now = 0.0, zero = 0.0, total = false
+    private var samples: [(t: Double, raw: Double)] = [], calmFrom = 0.0, now = 0.0, zero = 0.0, total = false, alone: [Double] = [], heard = 0.0
 
     public init() {}
 
     /// The whole pad's force. The best source, because it needs no finger.
     public func feed(_ t: Double, force f: Force) {
         if f.grams >= 5 { total = true }       // seen working, so touches are no longer needed for weight
+        heard = t; if contacts.isEmpty { alone.append(f.grams) }
         if total || contacts.isEmpty { force = f; add(t) }
     }
     /// Touches. They only give the weight on a Mac that never reports the whole pad's force.
     public func feed(_ t: Double, contacts on: [Contact]) {
-        contacts = on; guard !total else { return }
+        contacts = on; heard = t; if !on.isEmpty { alone = [] }; guard !total else { return }
         let sum = on.reduce(0) { $0 + $1.pressure }, w = max(sum, 0.001)
         force = Force(grams: sum, x: on.isEmpty ? 0.5 : on.reduce(0) { $0 + $1.x * $1.pressure } / w, y: on.isEmpty ? 0.5 : on.reduce(0) { $0 + $1.y * $1.pressure } / w); add(t)
     }
-    /// Once per drawn frame. The trackpad goes quiet when nothing changes, so the last force still counts.
-    public func tick(_ t: Double) { if t - now > 0.03 { add(t) } }
+    /// Once per drawn frame. When the trackpad falls asleep, the readings from after the finger left are the answer, and it is held.
+    public func tick(_ t: Double) {
+        if total, contacts.isEmpty, t - heard > 0.08, !alone.isEmpty {
+            let clean = alone.suffix(8).dropFirst(alone.count > 2 ? 1 : 0).sorted(); alone = []       // the first can still hold a trace of the finger
+            force.grams = clean[clean.count / 2]; samples = []; add(t)
+        } else if t - now > 0.03 { add(t) }
+    }
 
     private func add(_ t: Double) {
         if samples.isEmpty { calmFrom = t }
@@ -46,11 +55,12 @@ public final class Scale {
         // A jump away from the running average starts the calm stretch again.
         let calm = mean(from: calmFrom); if abs(mean(from: t - Self.quick) - calm) > max(3, calm * 0.015) { calmFrom = t - Self.quick / 2 }
         guard isCalm else { return }
+        if finger { return }       // its push is not part of anything worth keeping
         if zeroing { zero = mean(from: calmFrom); zeroing = false; last = nil } else if grams >= Self.smallest { last = grams }
     }
     /// Take off everything on the trackpad now, such as a bowl.
     public func rezero() { zeroing = true; calmFrom = now }
-    public func reset() { samples = []; contacts = []; zero = 0; zeroing = false; last = nil; total = false; force = Force(grams: 0, x: 0.5, y: 0.5) }
+    public func reset() { samples = []; contacts = []; zero = 0; zeroing = false; last = nil; total = false; alone = []; force = Force(grams: 0, x: 0.5, y: 0.5) }
 
     private func mean(from: Double) -> Double { let s = samples.filter { $0.t >= from }; return s.isEmpty ? samples.last?.raw ?? 0 : s.reduce(0) { $0 + $1.raw } / Double(s.count) }
     private var isCalm: Bool { now - calmFrom >= Self.settle }

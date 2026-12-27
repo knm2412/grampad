@@ -18,8 +18,11 @@ open build/Grampad.app
 ```
 
 1. Press Space to start. The pointer freezes so the item cannot click on anything.
-2. Put the item on the trackpad and let go.
-3. Wait for "Steady". Return saves the reading.
+2. Hold one finger on the trackpad. This wakes it up.
+3. Put the item on beside your finger.
+4. Lift your finger. The weight is taken just after it leaves, so it does not matter how still you held it. Return saves the reading.
+
+For the next item, take the first one off and start again from step 2.
 
 | Key | |
 |---|---|
@@ -35,7 +38,8 @@ open build/Grampad.app
 
 ## What to expect
 
-- Hands off while it reads. Anything pressing on the trackpad counts, fingers too.
+- The number on screen stays after you take the item off, because the trackpad is asleep by then. The next touch refreshes it.
+- While your finger is down, its push is part of the number.
 - The trackpad reports whole numbers that are close to grams, so very light things are hard to weigh.
 - It only zeroes when you press Space.
 - A heavier item may make the trackpad click. That is normal.
@@ -45,7 +49,7 @@ open build/Grampad.app
 
 Swift, AppKit and Metal. The weight comes from MultitouchSupport, a private macOS framework, so a macOS update could break it and the app cannot go on the App Store.
 
-The framework reports pressure in two ways. Each touch has its own, but only for things the trackpad senses like skin, which is why other trackpad scales need a finger on the glass. It also reports the force on the whole pad and its balance point, touch or no touch. Grampad uses that one.
+The framework reports pressure in two ways. Each touch has its own, and there is also the force on the whole pad with its balance point. Both stop when the trackpad sleeps, and only something like skin wakes it. But the whole-pad force keeps coming for a few hundredths of a second after the last finger lifts. Grampad reads the weight in that moment, when only the item is pressing.
 
 - `Sources/ScaleCore`: averaging, steadiness, zeroing, calibration, and the physics of the sheet. No trackpad code, so it can be tested alone.
 - `Sources/Grampad`: the app, the drawing and the trackpad reader.

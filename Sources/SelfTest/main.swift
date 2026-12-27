@@ -22,6 +22,15 @@ do { let b = Bench(); b.hold(0.1, 0); b.hold(0.2, 40); b.quiet(2); ok(b.s.steady
 do { let b = Bench(); b.hold(1.5, 5); ok(near(b.s.last, 5), "5 g is enough to read") }
 do { let b = Bench(); b.hold(1.5, 300); b.s.rezero(); ok(b.s.zeroing, "Space starts zeroing"); b.hold(1.2, 300); ok(!b.s.zeroing && near(b.s.grams, 0), "Zeroing takes off a bowl"); b.hold(1.5, 350); ok(near(b.s.grams, 50), "What goes in the bowl reads alone")
     b.hold(1.5, 0); ok(near(b.s.grams, -300), "Bowl gone: below zero, and it does not zero by itself"); ok(near(b.s.last, 50), "The weight in the bowl is still kept") }
+/// A shaky finger wakes the pad, an item lands, the finger lifts, and the pad reports three more times before it sleeps.
+func wake(_ b: Bench, item: Double, after: Int = 3) {
+    func f(_ g: Double, _ on: Bool) { b.t += 0.008; b.s.feed(b.t, force: Force(grams: max(0, g.rounded()), x: 0.5, y: 0.5)); b.s.feed(b.t, contacts: on ? [Contact(id: 1, x: 0.2, y: 0.3, pressure: g)] : []); b.s.tick(b.t) }
+    for i in 0..<250 { f(25 + 12 * sin(Double(i) * 0.05) + noise(5) + (i > 100 ? item : 0), true) }
+    ok(b.s.last == nil || item == 0, "While the finger is down nothing is kept"); f(item + 9, true); f(item + 2, false); for _ in 0..<after { f(item + noise(0.6), false) }; b.quiet(1.5)
+}
+do { let b = Bench(); wake(b, item: 142); ok(b.s.steady && near(b.s.last, 142, 1.5) && near(b.s.grams, 142, 1.5), "Finger lifts: the item alone reads \(b.s.grams) g, whatever the finger did"); b.quiet(20); ok(near(b.s.grams, 142, 1.5), "It stays while the trackpad sleeps")
+    b.s.rezero(); b.quiet(1.2); ok(b.s.empty && !b.s.zeroing, "A sleeping bowl can be zeroed"); wake(b, item: 192); ok(near(b.s.grams, 50, 2), "And filled") }
+do { let b = Bench(); wake(b, item: 60, after: 1); ok(near(b.s.last, 60, 2.5), "Even two readings after the lift are enough"); wake(b, item: 0); ok(b.s.empty, "Touching the empty trackpad brings it back to 0") }
 do { let b = Bench(); for i in 0..<20 { b.hold(0.2, i % 2 == 0 ? 60 : 160) }; ok(!b.s.steady && b.s.last == nil, "Pressing up and down is never steady") }
 do { let b = Bench(); b.hold(1.5, 230, touches: [Contact(id: 1, x: 0.2, y: 0.5, pressure: 30)]); ok(near(b.s.grams, 230) && b.s.finger, "Touches are not counted twice")
     let ball = b.s.things.first { !$0.finger }; ok(b.s.things.count == 2 && near(ball?.x, (230 * 0.5 - 30 * 0.2) / 200, 0.02), "The ball is drawn where the item is, not at the shared balance point") }
