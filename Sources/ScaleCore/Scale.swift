@@ -1,65 +1,79 @@
 import Foundation
 
-/// One thing on the trackpad. The trackpad calls fingers "touching" and most objects "hovering", but it feels the weight of both. Position is 0 to 1 from the bottom-left corner, axes are millimetres, pressure is the trackpad's own number, close to grams.
+/// One thing the trackpad senses as a touch. Only fingers and some objects show up here. Position is 0 to 1 from the bottom-left corner, pressure is close to grams.
 public struct Contact {
-    public var id: Int, x: Double, y: Double, major: Double, minor: Double, pressure: Double, finger: Bool
-    public init(id: Int, x: Double, y: Double, major: Double, minor: Double, pressure: Double, finger: Bool = true) { self.id = id; self.x = x; self.y = y; self.major = major; self.minor = minor; self.pressure = pressure; self.finger = finger }
+    public var id: Int, x: Double, y: Double, pressure: Double, finger: Bool
+    public init(id: Int, x: Double, y: Double, pressure: Double, finger: Bool = true) { self.id = id; self.x = x; self.y = y; self.pressure = pressure; self.finger = finger }
 }
+/// Everything pressing on the trackpad, touch or not: the total in grams and its balance point.
+public struct Force { public var grams: Double, x: Double, y: Double
+    public init(grams: Double, x: Double, y: Double) { self.grams = grams; self.x = x; self.y = y } }
 
-/// Turns raw pressure into a weight. An object the trackpad can feel is weighed by itself. For anything else a finger has to
-/// rest beside it, and the finger's own push is taken off when the user zeroes. It never zeroes by itself: a finger that slips for a moment must not wipe the reading.
+/// Turns raw force into a weight. Works like a kitchen scale: it only zeroes when asked.
 public final class Scale {
-    public enum Phase: Equatable { case empty, unzeroed, zeroing, weighing }
-
-    static let settle = 1.0         // seconds of calm before a reading counts as steady
+    static let settle = 0.8         // seconds of calm before a reading counts as steady
     static let keep = 1.5           // seconds averaged into a steady reading
-    static let quick = 0.2          // seconds averaged into a moving reading
-    static let gap = 0.15           // contact can drop out this long without counting as a lift
+    static let quick = 0.15         // seconds averaged into a moving reading
     public static let smallest = 3.0, heavy = 3000.0
 
-    public private(set) var contacts: [Contact] = []
-    public var phase: Phase { !touching ? .empty : pending ? .zeroing : zero == nil && finger ? .unzeroed : .weighing }
-    public var zeroed: Bool { zero != nil }
-    /// The last steady weight worth keeping, still there after the finger lifts.
+    public private(set) var contacts: [Contact] = [], force = Force(grams: 0, x: 0.5, y: 0.5)
+    /// The last steady weight worth keeping, still there after the item is gone.
     public private(set) var last: Double?
+    public private(set) var zeroing = false
     /// Multiplies the trackpad's numbers. 1 until the user calibrates.
     public var factor = 1.0
-    private var samples: [(t: Double, raw: Double, finger: Double)] = [], calmFrom = 0.0, seen = -1.0, now = 0.0, zero: Double?, fingerZero = 0.0, touching = false, pending = false, finger = false
+    private var samples: [(t: Double, raw: Double)] = [], calmFrom = 0.0, now = 0.0, zero = 0.0, total = false
 
     public init() {}
 
-    public func feed(_ t: Double, _ on: [Contact]) {
-        now = t; contacts = on
-        guard !on.isEmpty else { check(t); return }
-        let hand = on.contains { $0.finger }
-        if !touching || hand != finger { samples = []; calmFrom = t; touching = true; finger = hand }
-        seen = t; samples.append((t, on.reduce(0) { $0 + $1.pressure }, on.reduce(0) { $0 + ($1.finger ? $1.pressure : 0) })); samples.removeAll { $0.t < t - Self.keep }
-        // A jump away from the running average starts the calm stretch again.
-        let quick = mean(from: t - Self.quick), calm = mean(from: calmFrom)
-        if abs(quick - calm) > max(4, calm * 0.02) { calmFrom = t - Self.quick / 2 }
-        if pending { if isCalm { zero = mean(from: calmFrom); fingerZero = samples.reduce(0) { $0 + $1.finger } / Double(samples.count); pending = false; last = nil } }
-        else if phase == .weighing, isCalm, abs(grams) >= Self.smallest { last = grams }
+    /// The whole pad's force. The best source, because it needs no finger.
+    public func feed(_ t: Double, force f: Force) {
+        if f.grams >= 5 { total = true }       // seen working, so touches are no longer needed for weight
+        if total || contacts.isEmpty { force = f; add(t) }
     }
-    /// Also called between reports, because a lifted finger may simply go quiet.
-    public func check(_ t: Double) { if touching, t - seen > Self.gap { touching = false; pending = false; samples = []; contacts = [] } }
+    /// Touches. They only give the weight on a Mac that never reports the whole pad's force.
+    public func feed(_ t: Double, contacts on: [Contact]) {
+        contacts = on; guard !total else { return }
+        let sum = on.reduce(0) { $0 + $1.pressure }, w = max(sum, 0.001)
+        force = Force(grams: sum, x: on.isEmpty ? 0.5 : on.reduce(0) { $0 + $1.x * $1.pressure } / w, y: on.isEmpty ? 0.5 : on.reduce(0) { $0 + $1.y * $1.pressure } / w); add(t)
+    }
+    /// Once per drawn frame. The trackpad goes quiet when nothing changes, so the last force still counts.
+    public func tick(_ t: Double) { if t - now > 0.03 { add(t) } }
 
-    /// Take off everything on the trackpad now: the finger, and a bowl if there is one. False if nothing is touching.
-    public func rezero() -> Bool { guard touching else { return false }; pending = true; calmFrom = now; return true }
-    public func reset() { touching = false; pending = false; samples = []; contacts = []; zero = nil; fingerZero = 0; last = nil }
+    private func add(_ t: Double) {
+        if samples.isEmpty { calmFrom = t }
+        now = t; samples.append((t, force.grams)); samples.removeAll { $0.t < t - Self.keep }
+        // A jump away from the running average starts the calm stretch again.
+        let calm = mean(from: calmFrom); if abs(mean(from: t - Self.quick) - calm) > max(3, calm * 0.015) { calmFrom = t - Self.quick / 2 }
+        guard isCalm else { return }
+        if zeroing { zero = mean(from: calmFrom); zeroing = false; last = nil } else if grams >= Self.smallest { last = grams }
+    }
+    /// Take off everything on the trackpad now, such as a bowl.
+    public func rezero() { zeroing = true; calmFrom = now }
+    public func reset() { samples = []; contacts = []; zero = 0; zeroing = false; last = nil; total = false; force = Force(grams: 0, x: 0.5, y: 0.5) }
 
     private func mean(from: Double) -> Double { let s = samples.filter { $0.t >= from }; return s.isEmpty ? samples.last?.raw ?? 0 : s.reduce(0) { $0 + $1.raw } / Double(s.count) }
     private var isCalm: Bool { now - calmFrom >= Self.settle }
-    private var net: Double { mean(from: isCalm ? calmFrom : now - Self.quick) - ((zero ?? 0) - (finger ? 0 : fingerZero)) }       // a finger that is gone has nothing to take off
+    private var net: Double { samples.isEmpty ? 0 : mean(from: isCalm ? calmFrom : now - Self.quick) - zero }
 
+    public var grams: Double { net * factor }
+    public var empty: Bool { abs(grams) < Self.smallest }
+    public var steady: Bool { !zeroing && isCalm }
     /// 0 to 1 while a reading settles.
-    public var progress: Double { phase == .empty || phase == .unzeroed ? 0 : min(1, max(0, (now - calmFrom) / Self.settle)) }
-    public var steady: Bool { phase == .weighing && isCalm }
-    /// Weight now. Includes the finger until the first zero.
-    public var grams: Double { touching ? net * factor : 0 }
+    public var progress: Double { empty && !zeroing ? 0 : min(1, max(0, (now - calmFrom) / Self.settle)) }
+    public var finger: Bool { contacts.contains { $0.finger } }
     /// How much the reading wobbles, as one standard deviation.
     public var wobble: Double {
         let s = samples.filter { $0.t >= calmFrom }; guard s.count > 1 else { return 0 }; let m = mean(from: calmFrom)
         return (s.reduce(0) { $0 + ($1.raw - m) * ($1.raw - m) } / Double(s.count - 1)).squareRoot() * factor
+    }
+
+    /// What to draw: a ring for each finger, and one ball for everything else, placed so the balance point comes out right.
+    public var things: [Contact] {
+        let hands = contacts.filter(\.finger), objects = contacts.filter { !$0.finger && $0.pressure >= Self.smallest }; if !total { return contacts }
+        let rest = force.grams - hands.reduce(0) { $0 + $1.pressure }; guard rest >= Self.smallest, hands.isEmpty || !objects.isEmpty || rest > 12 else { return hands }
+        func place(_ all: Double, _ part: (Contact) -> Double) -> Double { min(0.95, max(0.05, (force.grams * all - hands.reduce(0) { $0 + $1.pressure * part($1) }) / rest)) }
+        return hands + [Contact(id: -1, x: objects.first?.x ?? place(force.x, \.x), y: objects.first?.y ?? place(force.y, \.y), pressure: rest, finger: false)]
     }
 
     /// The uncorrected steady reading, if it is big enough to calibrate with.
@@ -75,4 +89,3 @@ public enum Unit: String {
         return String(format: self == .g ? "%.0f" : "%.1f", v == 0 ? 0 : v)       // no "-0"
     }
 }
-    

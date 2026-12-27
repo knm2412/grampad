@@ -2,15 +2,15 @@ import AppKit
 import ScaleCore
 
 final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
-    private var window: NSWindow!, view: ScaleView!, link: CADisplayLink?, noteTimer: Timer?, calibrating: Double?, spoken = "", log: [String] = []
+    private var window: NSWindow!, view: ScaleView!, link: CADisplayLink?, noteTimer: Timer?, calibrating: Double?, spoken = "", drawn = 0.0, log: [String] = []
     private let trackpad = Trackpad(), store = UserDefaults.standard
     private var scale: Scale { view.scale }
     private var now: Double { ProcessInfo.processInfo.systemUptime }
 
     func applicationDidFinishLaunching(_ n: Notification) {
         buildMenu()
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 640), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        window.title = "Grampad"; window.contentMinSize = NSSize(width: 700, height: 580); window.isReleasedWhenClosed = false; window.delegate = self; window.center()
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 860, height: 660), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.title = "Grampad"; window.titlebarAppearsTransparent = true; window.titleVisibility = .hidden; window.appearance = NSAppearance(named: .darkAqua); window.contentMinSize = NSSize(width: 700, height: 580); window.isReleasedWhenClosed = false; window.delegate = self; window.center()
         view = ScaleView(frame: window.contentView!.bounds); window.contentView = view
         view.unit = Unit(rawValue: store.string(forKey: "unit") ?? "") ?? .g; view.saved = store.array(forKey: "saved") as? [Double] ?? []
         let f = store.double(forKey: "factor"); if f >= 0.5, f <= 2 { scale.factor = f }
@@ -20,14 +20,16 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuI
         link = view.displayLink(target: self, selector: #selector(frame)); link?.add(to: .main, forMode: .common)
     }
     @objc private func frame() {
-        if view.on { scale.check(now) }
-        view.needsDisplay = true
+        let t = now, gone = min(0.05, t - drawn); drawn = t
+        if view.on { scale.tick(t) }
+        if window.occlusionState.contains(.visible) { view.animate(gone); view.needsDisplay = true }
         if view.headline != spoken { spoken = view.headline; NSAccessibility.post(element: view!, notification: .valueChanged) }
     }
 
+    private func receive(_ f: Force) { guard view.on else { return }; scale.feed(now, force: f); note("force", String(format: "%.0f at %.2f %.2f", f.grams, f.x, f.y)) }
+    private func note(_ kind: String, _ said: String) { if log.count < 60_000 { log.append(String(format: "%.3f,%@,%@,%.1f,%@,%.1f\n", now, kind, said, scale.grams, scale.steady ? "yes" : "no", scale.last ?? 0)) } }
     private func receive(_ on: [Contact], _ said: String) {
-        guard view.on else { return }; scale.feed(now, on)
-        if log.count < 60_000 { log.append(String(format: "%.3f,%@,%@,%.1f,%.1f\n", now, said, "\(scale.phase)", scale.grams, scale.last ?? 0)) }
+        guard view.on else { return }; scale.feed(now, contacts: on); note("touch", said)
     }
     /// The last weighing, to find out what went wrong with a reading. Stays on this Mac and is replaced each time.
     private func writeLog() {
@@ -40,7 +42,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuI
         switch a {
         case .toggle: run(!view.on)
         case .stop: run(false)
-        case .zero: if !scale.rezero() { say("Rest a finger on the trackpad first") }; log.append("\(now),space,,,\n")
+        case .zero: scale.rezero(); log.append("\(now),space,,,,\n")
         case .units: view.unit = view.unit == .g ? .oz : .g; store.set(view.unit.rawValue, forKey: "unit")
         case .save:
             guard let g = scale.last else { say("Nothing to save yet. Wait for a steady reading"); return }
@@ -63,14 +65,14 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuI
     private func run(_ on: Bool) {
         guard on != view.on, !on || NSApp.isActive else { return }
         if on {
-            scale.reset(); view.note = nil; log = ["time,trackpad id:state:pressure,phase,grams,last\n"]
-            if let problem = trackpad.start({ [weak self] in self?.receive($0, $1) }) { say(problem); return }
+            scale.reset(); view.note = nil; log = ["time,kind,trackpad says,grams,steady,last\n"]
+            if let problem = trackpad.start(touches: { [weak self] in self?.receive($0, $1) }, force: { [weak self] in self?.receive($0) }) { say(problem); return }
             view.on = true; window.makeFirstResponder(view)
             NSApp.presentationOptions = [.hideDock, .hideMenuBar, .disableProcessSwitching]       // macOS undoes this on quit
             let f = window.frame, h = NSScreen.screens[0].frame.height
             CGWarpMouseCursorPosition(CGPoint(x: f.midX, y: h - f.midY)); CGAssociateMouseAndMouseCursorPosition(0); NSCursor.hide()
         } else {
-            view.on = false; trackpad.stop(); writeLog(); view.entry = nil; calibrating = nil; scale.check(.infinity)
+            view.on = false; trackpad.stop(); writeLog(); view.entry = nil; calibrating = nil; scale.reset()
             NSApp.presentationOptions = []; CGAssociateMouseAndMouseCursorPosition(1); NSCursor.unhide()
         }
     }
@@ -95,34 +97,48 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuI
 
 /// --listen <seconds>: prints what the trackpad reports, without a window.
 func listen(_ seconds: Double) -> Int32 {
-    let pad = Trackpad(), scale = Scale(); var frames = 0, touching = 0, low = Double.infinity, high = 0.0, next = 0.0
-    if let problem = pad.start({ on, _ in
-        let t = ProcessInfo.processInfo.systemUptime; frames += 1; scale.feed(t, on); guard !on.isEmpty else { return }
-        let p = on.reduce(0) { $0 + $1.pressure }; touching += 1; low = min(low, p); high = max(high, p)
-        if t > next { next = t + 0.25; print(String(format: "contacts %d  raw %.0f  weight %.1f g  %@", on.count, p, scale.grams, "\(scale.phase)")) }
+    let pad = Trackpad(), scale = Scale(); var touches = 0, forces = 0, said = "", next = 0.0, high = 0.0; func now() -> Double { ProcessInfo.processInfo.systemUptime }
+    if let problem = pad.start(touches: { touches += 1; said = $1; scale.feed(now(), contacts: $0) }, force: { f in
+        forces += 1; high = max(high, f.grams); let t = now(); scale.feed(t, force: f)
+        if t > next { next = t + 0.25; print(String(format: "whole pad %.0f at %.2f, %.2f  weight %.1f g  touches [%@]", f.grams, f.x, f.y, scale.grams, said)) }
     }) { print(problem); return 1 }
-    RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)); pad.stop()
-    print("frames \(frames), touching \(touching)" + (touching > 0 ? ", raw \(low) to \(high)" : "")); return 0
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)); pad.stop(); print("force reports \(forces), touch reports \(touches), most \(high)"); return 0
 }
 /// --shots <folder>: pictures of the main states with made-up contacts.
 func shots(_ dir: String) {
     try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-    func shot(_ name: String, _ look: NSAppearance.Name, _ size: NSSize = NSSize(width: 820, height: 640), _ set: (ScaleView) -> Void) {
-        let v = ScaleView(frame: NSRect(origin: .zero, size: size)); v.appearance = NSAppearance(named: look); set(v)
-        let r = v.bitmapImageRepForCachingDisplay(in: v.bounds)!; v.cacheDisplay(in: v.bounds, to: r); try? r.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
+    func shot(_ name: String, _ size: NSSize = NSSize(width: 860, height: 660), _ set: (ScaleView) -> Void) {
+        let v = ScaleView(frame: NSRect(origin: .zero, size: size)); set(v); let r = v.bitmapImageRepForCachingDisplay(in: v.bounds)!, start = Date()
+        for _ in 0..<10 { v.cacheDisplay(in: v.bounds, to: r) }; print(name, String(format: "%.1f ms a frame", Date().timeIntervalSince(start) * 100))
+        try? r.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
     }
-    func weigh(_ v: ScaleView, _ item: Double, _ seconds: Double = 1.4) {
-        v.on = true; for i in 0..<Int((1.3 + seconds) * 125) { let t = Double(i) / 125, wave = 2 * sin(Double(i) * 0.9); if i == 10 { _ = v.scale.rezero() }; v.scale.feed(t, [Contact(id: 1, x: 0.3, y: 0.45, major: 7, minor: 6, pressure: 25 + wave + (t > 1.3 ? item : 0))]) }
+    func weigh(_ v: ScaleView, _ item: Double, _ seconds: Double = 2.6, finger: Bool = false) {
+        v.on = true; for i in 0..<Int((0.5 + seconds) * 125) {
+            let t = Double(i) / 125, wave = sin(Double(i) * 0.9), hand = finger ? 25 + 3 * wave : 0, there = t > 0.5 ? item + wave : 0, all = max(1, hand + there)
+            v.scale.feed(t, contacts: finger ? [Contact(id: 1, x: 0.2, y: 0.35, pressure: hand)] : []); v.scale.feed(t, force: Force(grams: hand + there, x: (0.2 * hand + 0.58 * there) / all, y: (0.35 * hand + 0.5 * there) / all)); v.animate(1.0 / 125)
+        }
     }
-    shot("start", .aqua) { _ in }
-    shot("unzeroed", .aqua) { $0.on = true; for i in 0..<60 { $0.scale.feed(Double(i) / 125, [Contact(id: 1, x: 0.3, y: 0.45, major: 7, minor: 6, pressure: 25)]) } }
-    shot("steady", .aqua) { weigh($0, 182); $0.saved = [48, 183, 181] }
-    shot("steady-dark", .darkAqua) { weigh($0, 182); $0.saved = [48, 183, 181] }
-    shot("settling-small", .aqua, NSSize(width: 700, height: 580)) { weigh($0, 1204, 0.5); $0.unit = .oz; $0.saved = Array(repeating: 1204, count: 12) }
-    shot("calibrate", .darkAqua) { weigh($0, 52); $0.entry = "50" }
+    shot("start") { for _ in 0..<130 { $0.animate(1.0 / 60) } }
+    shot("light") { weigh($0, 12) }
+    shot("steady") { weigh($0, 182); $0.saved = [48, 183, 181] }
+    shot("finger") { weigh($0, 96, 0.8, finger: true) }
+    shot("landing-small", NSSize(width: 700, height: 580)) { weigh($0, 1204, 0.35); $0.unit = .oz; $0.saved = Array(repeating: 1204, count: 12) }
+    shot("heavy-wide", NSSize(width: 1400, height: 860)) { weigh($0, 2210) }
+    shot("calibrate") { weigh($0, 52); $0.entry = "50" }
+}
+/// --icon <folder.iconset>: the app icon in every size macOS asks for.
+func icons(_ dir: String) {
+    guard let picture = SheetPicture() else { return }
+    try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    for (points, scale) in [16, 32, 128, 256, 512].flatMap({ p in [(p, 1), (p, 2)] }) {
+        let side = points * scale, r = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        let g = NSGraphicsContext(bitmapImageRep: r)!.cgContext; drawIcon(g, CGFloat(side), picture); g.flush()
+        try? r.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "\(dir)/icon_\(points)x\(points)\(scale == 2 ? "@2x" : "").png"))
+    }
 }
 
 let app = NSApplication.shared, args = CommandLine.arguments
 if args.count > 2, args[1] == "--listen" { exit(listen(Double(args[2]) ?? 10)) }
 if args.count > 2, args[1] == "--shots" { shots(args[2]); exit(0) }
+if args.count > 2, args[1] == "--icon" { icons(args[2]); exit(0) }
 let delegate = Delegate(); app.setActivationPolicy(.regular); app.delegate = delegate; app.run()

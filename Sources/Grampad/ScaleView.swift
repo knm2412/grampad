@@ -35,68 +35,78 @@ final class ScaleView: NSView {
         else { switch key { case " ": act?(on ? .zero : .toggle); case "u": act?(.units); case "k": act?(.calibrate); default: super.keyDown(with: e) } }
     }
 
-    /// The number on show: live while touching, the last steady one after lifting.
-    var shown: Double { scale.phase == .empty ? scale.last ?? 0 : scale.grams }
     var headline: String {
         if entry != nil { return "What does it really weigh?" }
         if let note { return note }
         guard on else { return "Press Space or click to start" }
-        switch scale.phase {
-        case .empty: return scale.last == nil ? "Put something on the trackpad" : "Last steady reading"
-        case .unzeroed: return "Now press Space to zero your finger"
-        case .zeroing: return "Hold still while the scale zeroes"
-        case .weighing:
-            if scale.grams > Scale.heavy { return "Too heavy. Take it off the trackpad" }
-            if scale.steady, scale.grams <= -Scale.smallest { return "Below zero. Press Space to zero again" }
-            return abs(scale.grams) < Scale.smallest ? "Zeroed. Put the item on" : scale.steady ? "Steady" : "Settling. Hold still"
-        }
+        if scale.zeroing { return "Zeroing. Hands off the trackpad" }
+        if scale.grams > Scale.heavy { return "Too heavy. Take it off the trackpad" }
+        if scale.empty { return "Put something on the trackpad" }
+        if scale.steady { return scale.grams < 0 ? "Below zero. Press Space to zero again" : "Steady" }
+        return scale.finger ? "Settling. Let go of the trackpad" : "Settling"
     }
-    override func accessibilityValue() -> Any? { "\(headline). \(unit.text(shown)) \(unit == .g ? "grams" : "ounces")" }
+    override func accessibilityValue() -> Any? { "\(headline). \(unit.text(scale.grams)) \(unit == .g ? "grams" : "ounces")" }
 
-    private func text(_ s: String, _ size: CGFloat, _ w: NSFont.Weight, _ c: NSColor) -> NSAttributedString {
-        NSAttributedString(string: s, attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: w), .foregroundColor: c])
+    // MARK: Picture
+
+    let sheet = Sheet(), picture = SheetPicture(); private var warmth = 0.0, nextDrop = 0.6, clock = 0.0
+    /// Moves the picture on. Called once per drawn frame.
+    func animate(_ seconds: Double) {
+        let calm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion; sheet.damping = calm ? 14 : 2.4; clock += seconds
+        if !on, !calm, clock > nextDrop { nextDrop = clock + .random(in: 1.4...2.6); sheet.drop(.random(in: 20...102), .random(in: 15...59), .random(in: 160...300)) }
+        sheet.advance(seconds, scale.things.map { Sheet.Load(x: $0.x * Sheet.width, y: $0.y * Sheet.height, radius: $0.finger ? 4 : 6, depth: Sheet.depth($0.pressure * scale.factor)) })
+        warmth += (max(0, scale.grams) - warmth) * (1 - exp(-seconds * 5))
     }
-    private func centre(_ s: NSAttributedString, _ x: CGFloat, _ y: CGFloat) { s.draw(at: NSPoint(x: x - s.size().width / 2, y: y)) }
+
+    private func text(_ s: String, _ size: CGFloat, _ w: NSFont.Weight, _ alpha: CGFloat = 1, wide: Bool = false) -> NSAttributedString {
+        let plain = NSFont.systemFont(ofSize: size, weight: w, width: wide ? .expanded : .standard)
+        let even = plain.fontDescriptor.addingAttributes([.featureSettings: [[NSFontDescriptor.FeatureKey.typeIdentifier: kNumberSpacingType, .selectorIdentifier: kMonospacedNumbersSelector]]])
+        return NSAttributedString(string: s, attributes: [.font: NSFont(descriptor: even, size: size) ?? plain, .foregroundColor: NSColor(white: 1, alpha: alpha)])
+    }
 
     override func draw(_ dirty: NSRect) {
-        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua, b = bounds, m: CGFloat = 40
-        func tone(_ light: CGFloat, _ night: CGFloat) -> NSColor { NSColor(white: dark ? night : light, alpha: 1) }
-        let ink = tone(0.1, 0.96), soft = tone(0.36, 0.68), line = tone(0.72, 0.32), green = dark ? NSColor(srgbRed: 0.35, green: 0.85, blue: 0.55, alpha: 1) : NSColor(srgbRed: 0.03, green: 0.48, blue: 0.27, alpha: 1)
-        tone(0.89, 0.13).setFill(); b.fill()
+        guard let g = NSGraphicsContext.current?.cgContext else { return }
+        let b = bounds, m: CGFloat = 36, side: CGFloat = 150, base = Tone.heat(warmth)
+        g.setFillColor(base.cg); g.fill(b)
+        let box = CGRect(x: 0, y: 240, width: b.width, height: b.height - 240 - 40)
+        if let image = picture?.image(sheet, scale.things, box.size, base, scale: window?.backingScaleFactor ?? 2) { g.saveGState(); g.translateBy(x: 0, y: box.maxY); g.scaleBy(x: 1, y: -1); g.draw(image, in: CGRect(origin: .zero, size: box.size)); g.restoreGState() }
 
-        // Reading
-        let padW = min(b.width - m * 3 - 190, (b.height - 370) * 122 / 74), padH = padW * 74 / 122, top = max(30, (b.height - padH - 330) / 2 + 10)
-        centre(text(headline, 18, .medium, scale.steady && entry == nil && note == nil && scale.grams >= Scale.smallest ? green : soft), b.midX, top)
-        let live = on || scale.last != nil, number = NSMutableAttributedString(attributedString: text(entry.map { $0.isEmpty ? "0" : $0 } ?? unit.text(shown), 132, .semibold, entry?.isEmpty == true || !live ? line : ink))
-        let unitText = text(entry != nil ? "g" : unit.rawValue, 40, .medium, soft), w = number.size().width
-        number.draw(at: NSPoint(x: b.midX - w / 2, y: top + 24)); unitText.draw(at: NSPoint(x: b.midX + w / 2 + 10, y: top + 118))
+        // Reading, as large as fits beside the saved list
+        text(headline, 20, .semibold).draw(at: NSPoint(x: m, y: 46))
+        let digits = entry.map { $0.isEmpty ? "0" : $0 } ?? unit.text(scale.grams), mark = text(entry != nil ? "g" : unit.rawValue, 40, .bold), room = b.width - m * 2 - side - 30 - mark.size().width - 10
+        var number = text(digits, 150, .heavy, entry?.isEmpty == true ? 0.5 : 1, wide: true); if number.size().width > room { number = text(digits, 150 * room / number.size().width, .heavy, 1, wide: true) }
+        let size = number.size(), foot: CGFloat = 212, font = number.attribute(.font, at: 0, effectiveRange: nil) as! NSFont, small = mark.attribute(.font, at: 0, effectiveRange: nil) as! NSFont
+        number.draw(at: NSPoint(x: m - 6, y: foot - font.ascender)); mark.draw(at: NSPoint(x: m + size.width + 4, y: foot - small.ascender))
 
         // Settling bar, then how much the reading wobbles
-        let bar = NSRect(x: b.midX - 90, y: top + 190, width: 180, height: 4), p = scale.progress
-        if entry == nil, on, p > 0 {
-            line.setFill(); NSBezierPath(roundedRect: bar, xRadius: 2, yRadius: 2).fill()
-            (p >= 1 ? green : ink).setFill(); NSBezierPath(roundedRect: NSRect(x: bar.minX, y: bar.minY, width: max(4, bar.width * p), height: 4), xRadius: 2, yRadius: 2).fill()
+        let good = scale.steady && scale.grams >= Scale.smallest, p = scale.progress
+        if entry != nil { text("Type grams, then Return. Esc cancels", 15, .medium).draw(at: NSPoint(x: m, y: 228)) }
+        else if on, scale.empty, !scale.zeroing, let last = scale.last { text("Last: \(unit.text(last)) \(unit.rawValue). Return saves it", 15, .medium).draw(at: NSPoint(x: m, y: 228)) }
+        else if on, p > 0 {
+            g.setFillColor(CGColor(gray: 1, alpha: 0.3)); g.addPath(CGPath(roundedRect: CGRect(x: m, y: 235, width: 200, height: 6), cornerWidth: 3, cornerHeight: 3, transform: nil)); g.fillPath()
+            g.setFillColor(Tone.white.cg); g.addPath(CGPath(roundedRect: CGRect(x: m, y: 235, width: max(6, 200 * p), height: 6), cornerWidth: 3, cornerHeight: 3, transform: nil)); g.fillPath()
+            if good { text("± " + (unit == .g ? String(format: "%.0f g", max(1, scale.wobble)) : String(format: "%.2f oz", max(1, scale.wobble) / 28.35)), 15, .medium).draw(at: NSPoint(x: m + 214, y: 228)) }
         }
-        let under = entry != nil ? "Type grams, then Return. Esc cancels" : scale.steady && abs(scale.grams) >= Scale.smallest ? "Wobble ± \(unit == .g ? String(format: "%.0f g", max(1, scale.wobble)) : String(format: "%.2f oz", max(1, scale.wobble) / 28.35))" : ""
-        centre(text(under, 14, .regular, soft), b.midX, top + 204)
-
-        // The trackpad, in its real proportions, with what is touching it
-        let left = (b.width - padW - 30 - 190) / 2, pad = NSRect(x: left, y: top + 248, width: padW, height: padH), shape = NSBezierPath(roundedRect: pad, xRadius: 14, yRadius: 14), mm = padW / 122
-        tone(0.95, 0.18).setFill(); shape.fill(); (on ? green : line).setStroke(); shape.lineWidth = 1.5; shape.stroke()
-        NSGraphicsContext.saveGraphicsState(); shape.addClip()
-        for c in scale.contacts {
-            let r = max(c.major, 5) * 0.9 * mm, at = NSPoint(x: pad.minX + c.x * padW, y: pad.maxY - c.y * padH)
-            ink.withAlphaComponent(0.85).setFill(); NSBezierPath(ovalIn: NSRect(x: at.x - r, y: at.y - r, width: r * 2, height: r * 2)).fill()
-        }
-        NSGraphicsContext.restoreGraphicsState()
 
         // Saved readings, newest first
-        let x = pad.maxX + 30; text("Saved", 14, .semibold, soft).draw(at: NSPoint(x: x, y: pad.minY))
-        if saved.isEmpty { text("Return saves a reading", 14, .regular, soft).draw(at: NSPoint(x: x, y: pad.minY + 26)) }
-        var y = pad.minY + 26
-        for (i, g) in saved.enumerated().reversed() where y + 22 <= pad.maxY {
-            text("\(i + 1)", 14, .regular, soft).draw(at: NSPoint(x: x, y: y + 2)); let v = text("\(unit.text(g)) \(unit.rawValue)", 17, .semibold, ink); v.draw(at: NSPoint(x: x + 190 - v.size().width, y: y)); y += 26
+        let x = b.width - m - side; text("Saved", 15, .semibold).draw(at: NSPoint(x: x, y: 50))
+        if saved.isEmpty { text("Press Return to save", 14, .regular, 0.9).draw(at: NSPoint(x: x, y: 76)) }
+        for (row, i) in saved.indices.reversed().prefix(6).enumerated() {
+            let y = 78 + CGFloat(row) * 27; text("\(i + 1)", 14, .regular, 0.9).draw(at: NSPoint(x: x, y: y + 2)); let v = text("\(unit.text(saved[i])) \(unit.rawValue)", 18, .bold); v.draw(at: NSPoint(x: x + side - v.size().width, y: y))
         }
-        if entry == nil { centre(text(on ? "Space  zero      Return  save      U  g or oz      K  calibrate      Esc  stop" : "Space  start      U  g or oz", 14, .regular, soft), b.midX, pad.maxY + 24) }
+        if entry == nil {
+            var at = m; for (key, what) in on ? [("Space", "zero"), ("Return", "save"), ("U", "g or oz"), ("K", "calibrate"), ("Esc", "stop")] : [("Space", "start"), ("U", "g or oz")] {
+                let k = text(key, 14, .bold), d = text(what, 14, .regular, 0.92); k.draw(at: NSPoint(x: at, y: b.height - 38)); d.draw(at: NSPoint(x: at + k.size().width + 6, y: b.height - 38)); at += k.size().width + d.size().width + 30
+            }
+        }
     }
+}
+
+/// The app icon: a ball sinking into the sheet. Icons leave a margin around the rounded square.
+func drawIcon(_ g: CGContext, _ side: CGFloat, _ picture: SheetPicture) {
+    let box = CGRect(x: side * 0.1, y: side * 0.1, width: side * 0.8, height: side * 0.8), base = Tone.heat(150), sheet = Sheet(); sheet.damping = 12
+    for _ in 0..<240 { sheet.advance(1 / 60, [Sheet.Load(x: Sheet.width / 2, y: Sheet.height / 2, radius: 8, depth: 17)]) }
+    g.addPath(CGPath(roundedRect: box, cornerWidth: side * 0.18, cornerHeight: side * 0.18, transform: nil)); g.clip(); g.setFillColor(base.cg); g.fill(box)
+    let area = box.insetBy(dx: -side * 0.6, dy: -side * 0.16)
+    if let image = picture.image(sheet, [Contact(id: 1, x: 0.5, y: 0.5, pressure: 4000, finger: false)], area.size, base, scale: 1, line: max(0.6, Float(side) / 220)) { g.draw(image, in: area) }
 }
