@@ -4,7 +4,7 @@ Weighs small things on a MacBook trackpad.
 
 ![A ball sinking into purple silk, reading 182 g, with an average of three tries](docs/steady.png)
 
-The silk is your trackpad. It sags and folds under whatever you put on it, and the window heats up from blue to red as the weight grows.
+The silk is your trackpad. It lies flat until something presses, then sags and folds under it, and the window heats up from blue to red as the weight grows.
 
 *Pictures made with simulated weights.*
 

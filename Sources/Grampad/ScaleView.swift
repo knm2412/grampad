@@ -15,7 +15,7 @@ final class ScaleView: NSView {
     /// Draws the next frame: the cloth, and the words around it.
     func refresh() {
         needsDisplay = true; cloth.isHidden = covered; guard !covered else { return }
-        let next = picture?.image(sheet, things, cloth.bounds.size, Tone.heat(warmth), scale: window?.backingScaleFactor ?? 2, time: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : clock * 2.6)
+        let next = picture?.image(sheet, things, cloth.bounds.size, Tone.heat(warmth), scale: window?.backingScaleFactor ?? 2)
         CATransaction.begin(); CATransaction.setDisableActions(true); cloth.layer?.contentsGravity = .resize; cloth.layer?.contents = next; CATransaction.commit()
     }
     enum Action { case toggle, stop, zero, units, calibrate, foil, next, drop, logbook, help, uncalibrate }
@@ -85,11 +85,10 @@ final class ScaleView: NSView {
     // MARK: Picture
 
     let sheet = Sheet(), picture = SheetPicture(); private var things: [Contact] = [], patience = Patience()
-    private var warmth = 0.0, nextDrop = 0.6, clock = 0.0
+    private var warmth = 0.0
     /// Moves the picture on. Called once per drawn frame.
     func animate(_ seconds: Double) {
-        let calm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion; sheet.damping = calm ? 14 : 2.2; clock += seconds
-        if !on, !calm, clock > nextDrop { nextDrop = clock + .random(in: 1.4...2.6); sheet.drop(.random(in: 20...102), .random(in: 15...59), .random(in: 420...720)) }
+        sheet.damping = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 14 : 2.2       // flat and still until something presses
         things = patience.pass(scale.things, seconds); sheet.advance(seconds, things.map { Sheet.Load(x: $0.x * Sheet.width, y: $0.y * Sheet.height, radius: $0.finger ? 4 : 6, depth: Sheet.depth($0.pressure * scale.factor)) })
         warmth += (max(0, shown) - warmth) * (1 - exp(-seconds * 5)); if asking != nil || covered { let c = Tone.heat(warmth), color = NSColor(srgbRed: CGFloat(c.r), green: CGFloat(c.g), blue: CGFloat(c.b), alpha: 1); card.tint = color; book.tint = color; guide.tint = color }
     }

@@ -84,14 +84,14 @@ final class SheetPicture {
         for (a, b) in zip(stops, stops.dropFirst()) { for i in 0..<n { triangle(p(i, a.0), p(i, b.0), p(i + 1, b.0), a.1, b.1, b.1); triangle(p(i, a.0), p(i + 1, b.0), p(i + 1, a.0), a.1, b.1, a.1) } }
     }
 
-    /// The picture for a box of this size, clear around the sheet. Time moves the folds.
-    func image(_ sheet: Sheet, _ things: [Contact], _ size: CGSize, _ base: Tone, scale: CGFloat, time: Double = 0, line: Float = 1) -> CGImage? {
+    /// The picture for a box of this size, clear around the sheet.
+    func image(_ sheet: Sheet, _ things: [Contact], _ size: CGSize, _ base: Tone, scale: CGFloat, line: Float = 1) -> CGImage? {
         guard size.width > 4, size.height > 4 else { return nil }
-        build(sheet, things, size, base, Float(time)); return render(size, scale, base, line)
+        build(sheet, things, size, base); return render(size, scale, base, line)
     }
 
-    /// The physics on a finer grid, with the loose folds of cloth on top and pleats that pull in towards the deepest point.
-    private func drape(_ sheet: Sheet, _ time: Float) -> [Float] {
+    /// The physics on a finer grid, with pleats that pull in towards the deepest point. Flat while nothing presses.
+    private func drape(_ sheet: Sheet) -> [Float] {
         let n = Self.n, m = Self.m, f = Self.fine, sag = sheet.sag.map(Float.init), wide = Sheet.columns; var z = [Float](repeating: 0, count: n * m), y = z
         for j in 0..<m { for i in 0..<n {
             let a = i / f, b = j / f, c = min(a + 1, wide - 1), d = min(b + 1, Sheet.rows - 1), u = Float(i % f) / Float(f), v = Float(j % f) / Float(f)
@@ -108,10 +108,7 @@ final class SheetPicture {
         let pull = most * min(1, max(0, (most - 2) / 5)) * 0.075
         z.withUnsafeMutableBufferPointer { all in nonisolated(unsafe) let z = all; DispatchQueue.concurrentPerform(iterations: m) { j in for i in 0..<n {
             let x = Float(i) * step, y = Float(j) * step
-            // Long diagonal folds that bend and wander, with smaller ones between them.
-            let bend = 1.7 * sin(0.034 * x - 0.030 * y + 0.16 * time) + 1.1 * sin(0.062 * y + 0.021 * x - 0.11 * time + 2), p = 0.098 * x + 0.088 * y + bend + 0.24 * time
-            var fold = 0.80 * sin(p) + 0.20 * sin(2 * p + 0.9) + 0.30 * sin(-0.060 * x + 0.150 * y + 1.4 * bend - 0.19 * time) + 0.13 * sin(0.21 * x + 0.16 * y - 1.6 * bend + 0.31 * time)
-            if pull > 0 { let d = SIMD2(x, y) - o, r = (d * d).sum().squareRoot(), a = atan2(d.y, d.x); fold += pull * { $0 * $0 * (3 - 2 * $0) }(min(1, max(0, (r - 6) / 14))) * exp(-r / 36) * (sin(7 * a + 1.3 * sin(2 * a + 0.6)) + 0.5 * sin(11 * a + 2 + 0.9 * sin(3 * a))) }
+            var fold: Float = 0; if pull > 0 { let d = SIMD2(x, y) - o, r = (d * d).sum().squareRoot(), a = atan2(d.y, d.x); fold += pull * { $0 * $0 * (3 - 2 * $0) }(min(1, max(0, (r - 6) / 14))) * exp(-r / 36) * (sin(7 * a + 1.3 * sin(2 * a + 0.6)) + 0.5 * sin(11 * a + 2 + 0.9 * sin(3 * a))) }
             // Pinned along the frame, so the board keeps its straight edges.
             let side = min(x, Float(Sheet.width) - x), end = min(y, Float(Sheet.height) - y); func soft(_ d: Float) -> Float { let q = min(1, max(0, d)); return q * q * (3 - 2 * q) }; func ease(_ over: Float) -> Float { soft(side / over) * soft(end / over) }
             z[j * n + i] = z[j * n + i] * ease(3) + fold * ease(11)
@@ -119,13 +116,13 @@ final class SheetPicture {
         return z
     }
 
-    private func build(_ sheet: Sheet, _ things: [Contact], _ size: CGSize, _ base: Tone, _ time: Float) {
+    private func build(_ sheet: Sheet, _ things: [Contact], _ size: CGSize, _ base: Tone) {
         corners.removeAll(keepingCapacity: true); threads.removeAll(keepingCapacity: true); parts = []
         let n = Self.n, m = Self.m, w = Float(Sheet.width), h = Float(Sheet.height), cell = Float(Sheet.cell) / Float(Self.fine), tilt: Float = 0.88, far: Float = 230, up = sin(tilt), back = cos(tilt)
         let s = min(Float(size.width) / (w * 1.13), Float(size.height) / 68), mid = SIMD2(Float(size.width) / 2, Float(size.height) / 2 - 3 * s)
         func at(_ x: Float, _ y: Float, _ sag: Float) -> SIMD2<Float> { let y = y - h / 2, p = far / (far + y * back - sag * up * 0.6); return mid + SIMD2(x - w / 2, sag * back * 1.5 - y * up) * s * p }
         func radius(_ t: Contact) -> Float { t.finger ? 5.5 : 5 + 5 * Float(min(1, pow(max(0, t.pressure) / 1500, 0.4))) }
-        let dark = base.dark, z = drape(sheet, time), balls = things.filter { !$0.finger }.map { (at: SIMD2(Float($0.x) * w + 1.5, Float($0.y) * h - 1), r: radius($0)) }
+        let dark = base.dark, z = drape(sheet), balls = things.filter { !$0.finger }.map { (at: SIMD2(Float($0.x) * w + 1.5, Float($0.y) * h - 1), r: radius($0)) }
         for j in 0..<m { for i in 0..<n {
             let k = j * n + i, l = max(0, i - 1), r = min(n - 1, i + 1), b = max(0, j - 1), t = min(m - 1, j + 1), spot = SIMD2(Float(i), Float(j)) * cell; var shade: Float = 0
             for o in balls { let d = (spot - o.at) / (o.r * 2.1), q = max(0, 1 - (d * d).sum().squareRoot()); shade = max(shade, 0.78 * q * q * (3 - 2 * q)) }

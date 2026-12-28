@@ -226,8 +226,10 @@ extension Delegate {
         func files() -> [String] { ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).sorted() }
         key("l"); ok(!v.book.isHidden && v.book.entries.isEmpty, "L opens the logbook from the start screen"); key("n"); key(" "); ok(!v.on && v.asking == nil, "Other keys do nothing in it"); key("\u{1b}", 53); ok(v.book.isHidden, "Esc closes it")
         ok(v.picture?.image(v.sheet, [], CGSize(width: 400, height: 200), .white, scale: 1) != nil, "The silk draws")
-        func bytes() -> Data? { v.clothPicture?.dataProvider?.data as Data? }; v.layoutSubtreeIfNeeded(); v.animate(0.016); v.refresh(); let one = bytes(); for _ in 0..<20 { v.animate(0.016) }; v.refresh(); let two = bytes()
-        ok(one != nil && two != nil && (one != two || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion), "The silk on screen moves from frame to frame")
+        func bytes() -> Data? { v.clothPicture?.dataProvider?.data as Data? }; func run(_ n: Int) { for _ in 0..<n { v.animate(0.016) }; v.refresh() }
+        v.layoutSubtreeIfNeeded(); run(1); let one = bytes(); run(300); ok(one != nil && one == bytes() && v.sheet.sag.allSatisfy { $0 == 0 }, "The board is flat and still while nothing presses")
+        v.on = true; for g in [14.0, 14, 14] { t += 0.012; v.scale.feed(t, contacts: [Contact(id: 1, x: 0.4, y: 0.5, pressure: g)]); v.scale.feed(t, force: Force(grams: g, x: 0.4, y: 0.5)) }; run(6); let two = bytes(); run(6)
+        ok(two != one && bytes() != two && (v.sheet.sag.max() ?? 0) > 1, "A finger bends it, and it moves"); v.on = false; v.scale.reset(); run(1500); ok(v.sheet.sag.allSatisfy { abs($0) < 0.01 }, "It goes flat again after")
         key("h"); let shown = !v.guide.isHidden; key("n"); key("h"); ok(shown && v.guide.isHidden && !v.on, "H opens and closes the guide"); key("h"); key("l"); key(" "); ok(v.guide.isHidden && v.book.isHidden && !v.on, "Space closes it without starting")
         key("n"); ok(v.asking == nil, "N without a weighing asks nothing")
         weigh(100); weigh(110); key("n"); ok(v.asking == 105 && !v.card.isHidden && !v.card.naming, "N asks about the average: \(v.asking ?? 0) g")
