@@ -135,8 +135,9 @@ public final class Scale {
 
 public enum Unit: String {
     case g, oz
+    /// Every weight on screen goes through here, so the same weight always looks the same. A gram is about 0.04 oz, so ounces need two decimals.
     public func text(_ grams: Double) -> String {
-        let v = self == .g ? grams.rounded() : (grams / 28.349523125 * 10).rounded() / 10
-        return String(format: self == .g ? "%.0f" : "%.1f", v == 0 ? 0 : v)       // no "-0"
+        let v = self == .g ? grams.rounded() : (grams / 28.349523125 * 100).rounded() / 100
+        return String(format: self == .g ? "%.0f" : "%.2f", v == 0 ? 0 : v)       // no "-0"
     }
 }

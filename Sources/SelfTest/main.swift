@@ -40,7 +40,7 @@ do { let b = Bench(); wake(b, item: 60, after: []); ok(near(b.s.last, 60, 2), "O
 do { let b = Bench(); wake(b, item: 400, after: Array(repeating: 400, count: 100), sensed: true); ok(b.s.locked && near(b.s.grams, 400, 2), "A big item the trackpad still senses locks too"); b.hold(1.5, 480); ok(near(b.s.grams, 480, 2), "Adding more to it shows") }
 do { let b = Bench(); var shown: [Double] = []; for g in [53.0, 31, 53, 55] { wake(b, item: g, after: [g, g, g, g]); shown.append(b.s.grams); if g == 53 { ok(b.s.average?.tries == shown.filter { $0 > 50 }.count, "The average shows after every try") }; wake(b, item: 0); ok(b.s.average == nil, "And not on an empty trackpad") }
     ok(near(shown[0], 53, 0.6) && near(shown[1], 31, 0.6) && near(shown[3], 55, 0.6), "The weight is always that try alone: \(shown)"); wake(b, item: 54, after: [54, 54, 54, 54]); ok(b.s.average?.tries == 4 && near(b.s.average?.grams, 53.75, 0.5), "The stray 31 g is left out: average \(b.s.average?.grams ?? 0) g")
-    b.s.newItem(); wake(b, item: 54, after: [54, 54, 54]); ok(b.s.average?.tries == 1, "N starts the average over") }
+    b.s.newItem(); wake(b, item: 54, after: [54, 54, 54]); ok(b.s.average?.tries == 1, "N starts the average over"); ok([Unit.g, .oz].allSatisfy { $0.text(b.s.average?.grams ?? 0) == $0.text(b.s.grams) }, "After one try the average reads the same as the weight") }
 /// Reports with nothing touching, 12 ms apart, then silence.
 func land(_ b: Bench, _ g: [Double]) { for v in g { b.t += 0.012; b.s.feed(b.t, force: Force(grams: v, x: 0.35, y: 0.6)); b.s.tick(b.t) }; b.quiet(2) }
 do { // Three real landings of a big object without a finger, from the log of 28 December 2026.
@@ -60,5 +60,5 @@ do { let b = Bench(foil: true); b.hold(1.5, 0); ok(b.s.calibrationReading == nil
 do { let s = Sheet(), l = Sheet.Load(x: 60, y: 36, radius: 6, depth: 10); for _ in 0..<300 { s.advance(1 / 60, [l]) }; let mid = s.sag(x: 60, y: 36), near = s.sag(x: 80, y: 36), edge = s.sag(x: 0, y: 36)
     ok(abs(mid - 10) < 1.5 && near > 0.5 && near < mid && edge == 0, "The sheet sags under a load and is fixed at its edges"); for _ in 0..<600 { s.advance(1 / 60, []) }; ok(s.sag.allSatisfy { abs($0) < 0.05 }, "It goes flat again")
     for (x, y) in [(0.0, 0.0), (122, 74), (-5, 90)] { s.drop(x, y, 300); s.advance(1 / 60, [Sheet.Load(x: x, y: y, radius: 10, depth: 19)]) }; ok(s.sag.allSatisfy { $0.isFinite && abs($0) < 40 }, "Things at the very edge are safe"); ok(Sheet.depth(200) > Sheet.depth(20) && Sheet.depth(1e6) <= 19, "Heavier is deeper, up to a limit") }
-ok(Unit.g.text(-0.3) == "0" && Unit.oz.text(100) == "3.5" && Unit.g.text(-4.2) == "-4", "Numbers are written properly")
+ok(Unit.g.text(-0.3) == "0" && Unit.oz.text(100) == "3.53" && Unit.g.text(-4.2) == "-4", "Numbers are written properly")
 exit(bad)

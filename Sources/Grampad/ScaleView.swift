@@ -46,11 +46,10 @@ final class ScaleView: NSView {
         if scale.steady { return scale.grams < 0 ? "Below zero. Press Space to zero again" : scale.rough ? "Rough weight. Hold a finger for a closer one" : scale.locked ? "Weighed" : "Steady" }
         return "Settling"
     }
-    /// Shown under every finished weighing. One more digit than a single try, because an average can carry it.
+    /// Shown under every finished weighing.
     private var averageLine: String {
         guard let a = scale.average else { return "" }
-        let v = unit == .g ? String(format: "%.1f g", a.grams) : String(format: "%.2f oz", a.grams / 28.349523125)
-        return "Average \(v)  (\(a.tries) \(a.tries == 1 ? "try" : "tries"))"
+        return "Average \(unit.text(a.grams)) \(unit.rawValue)  (\(a.tries) \(a.tries == 1 ? "try" : "tries"))"
     }
     override func accessibilityValue() -> Any? { "\(headline). \(unit.text(scale.grams)) \(unit == .g ? "grams" : "ounces"). \(averageLine)" }
 
