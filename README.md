@@ -22,7 +22,7 @@ open build/Grampad.app
 3. Put the item on beside your finger.
 4. Lift your finger. The weight is taken just after it leaves, so it does not matter how still you held it. Return saves the reading.
 
-One try can be off by a gram or two. Take the item off and weigh it again: tries that agree are averaged, and three or four settle it. Press N, or save with Return, before weighing something else.
+One try can be off by a gram or two. Weigh the same item again and the average of all its tries shows under the number. For something new that weighs about the same, press N first.
 
 **Without a finger:** just put the item down. From about 20 g its own weight wakes the trackpad. This is only a rough weight, because the trackpad catches it while your hand is still letting go.
 
@@ -34,7 +34,7 @@ One try can be off by a gram or two. Take the item off and weigh it again: tries
 | Return | Save the reading |
 | U | Grams or ounces |
 | K | Calibrate |
-| N | New item, start a new average |
+| N | New item, start the average over |
 | F | Foil mode on or off |
 | Esc | Stop, and free the pointer |
 
@@ -46,7 +46,6 @@ One try can be off by a gram or two. Take the item off and weigh it again: tries
 
 - The number on screen stays after you take the item off, because the trackpad is asleep by then. The next touch refreshes it.
 - While your finger is down, its push is part of the number, so the number is dimmed.
-- Two items of nearly the same weight look like one item to the average. Press N between them.
 - Something wider than the trackpad rests partly on the metal around it and reads too light. Put a bottle cap or another small thing in the middle, weigh it, press Space to zero it, and balance the item on top.
 - The trackpad reports whole numbers that are close to grams, so very light things are hard to weigh.
 - It only zeroes when you press Space.

@@ -46,7 +46,13 @@ final class ScaleView: NSView {
         if scale.steady { return scale.grams < 0 ? "Below zero. Press Space to zero again" : scale.rough ? "Rough weight. Hold a finger for a closer one" : scale.locked ? "Weighed" : "Steady" }
         return "Settling"
     }
-    override func accessibilityValue() -> Any? { "\(headline). \(unit.text(scale.grams)) \(unit == .g ? "grams" : "ounces")" }
+    /// Shown under every finished weighing. One more digit than a single try, because an average can carry it.
+    private var averageLine: String {
+        guard let a = scale.average else { return "" }
+        let v = unit == .g ? String(format: "%.1f g", a.grams) : String(format: "%.2f oz", a.grams / 28.349523125)
+        return "Average \(v)  (\(a.tries) \(a.tries == 1 ? "try" : "tries"))"
+    }
+    override func accessibilityValue() -> Any? { "\(headline). \(unit.text(scale.grams)) \(unit == .g ? "grams" : "ounces"). \(averageLine)" }
 
     // MARK: Picture
 
@@ -84,7 +90,7 @@ final class ScaleView: NSView {
         let good = scale.steady && !scale.finger && scale.grams >= Scale.smallest, p = scale.progress
         if entry != nil { text("Type grams, then Return. Esc cancels", 15, .medium).draw(at: NSPoint(x: m, y: 228)) }
         else if on, scale.empty, !scale.zeroing, let last = scale.last { text("Last: \(unit.text(last)) \(unit.rawValue). Return saves it", 15, .medium).draw(at: NSPoint(x: m, y: 228)) }
-        else if on, scale.locked, !scale.empty { text(scale.rough ? "Return saves it" : scale.tries.count > 1 ? "Average of \(scale.tries.count) tries. N for a new item" : "Weigh it again for a better average", 15, .medium).draw(at: NSPoint(x: m, y: 228)) }
+        else if on, scale.locked, !scale.empty { text(averageLine, 17, .semibold).draw(at: NSPoint(x: m, y: 228)) }
         else if on, p > 0, !scale.finger {
             g.setFillColor(CGColor(gray: 1, alpha: 0.3)); g.addPath(CGPath(roundedRect: CGRect(x: m, y: 235, width: 200, height: 6), cornerWidth: 3, cornerHeight: 3, transform: nil)); g.fillPath()
             g.setFillColor(Tone.white.cg); g.addPath(CGPath(roundedRect: CGRect(x: m, y: 235, width: max(6, 200 * p), height: 6), cornerWidth: 3, cornerHeight: 3, transform: nil)); g.fillPath()
@@ -98,7 +104,7 @@ final class ScaleView: NSView {
             let y = 78 + CGFloat(row) * 27; text("\(i + 1)", 14, .regular, 0.9).draw(at: NSPoint(x: x, y: y + 2)); let v = text("\(unit.text(saved[i])) \(unit.rawValue)", 18, .bold); v.draw(at: NSPoint(x: x + side - v.size().width, y: y))
         }
         if entry == nil {
-            var at = m; for (key, what) in on ? [("Space", "zero"), ("Return", "save"), ("U", "g or oz"), ("K", "calibrate"), ("F", scale.foil ? "foil off" : "foil on"), ("Esc", "stop")] : [("Space", "start"), ("U", "g or oz")] {
+            var at = m; for (key, what) in on ? [("Space", "zero"), ("Return", "save"), ("U", "g or oz"), ("N", "new"), ("K", "calibrate"), ("F", scale.foil ? "foil off" : "foil on"), ("Esc", "stop")] : [("Space", "start"), ("U", "g or oz")] {
                 let k = text(key, 14, .bold), d = text(what, 14, .regular, 0.92); k.draw(at: NSPoint(x: at, y: b.height - 38)); d.draw(at: NSPoint(x: at + k.size().width + 6, y: b.height - 38)); at += k.size().width + d.size().width + 30
             }
         }

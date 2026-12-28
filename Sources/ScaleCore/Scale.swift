@@ -27,8 +27,19 @@ public final class Scale {
     public private(set) var zeroing = false
     /// Weighed as it landed, without a finger. Only roughly right.
     public private(set) var rough = false
-    /// Weighings of the same item, without zero or calibration. One try can be off by a gram or two, so the average is shown.
-    public private(set) var tries: [Double] = []
+    /// Finished weighings, sorted into items by how close they are. Only for showing an average: the weight itself never uses them.
+    private var items: [(tries: [Double], rough: Bool)] = [], current: Int?, counted = false
+    /// The average of every try of the item just weighed, and how many there were.
+    public var average: (grams: Double, tries: Int)? { current.map { (Self.mean(items[$0].tries) * factor, items[$0].tries.count) } }
+    public func newItem() { items = []; current = nil }
+    private static func mean(_ v: [Double]) -> Double { v.reduce(0, +) / Double(max(1, v.count)) }
+    /// One weighing is done. It joins the closest item within reach, or starts a new one. A stray try in between does not break up an item.
+    private func count(_ raw: Double) {
+        guard raw * factor >= Self.smallest else { current = nil; return }       // an empty tap
+        func off(_ i: Int) -> Double { abs(Self.mean(items[i].tries) - raw) }
+        let near = items.indices.filter { items[$0].rough == rough && off($0) <= max(4, raw * (rough ? 0.12 : 0.08)) }.min { off($0) < off($1) }
+        if let near { items[near].tries.append(raw); current = near } else { items.append(([raw], rough)); current = items.count - 1 }
+    }
     /// A strip of foil keeps the trackpad awake, so touches are not a hand.
     public var foil = false { didSet { reset() } }
     /// Multiplies the trackpad's numbers. 1 until the user calibrates.
@@ -55,23 +66,16 @@ public final class Scale {
     /// Once per drawn frame. The trackpad goes quiet when it sleeps, so the last force still counts.
     public func tick(_ t: Double) {
         if rough, t - heard > 0.06, let end = burst.last, let h = held, end > h { held = end; force.grams = end; keepLast() }       // went quiet at the top
+        if rough, !counted, t - heard > 0.06, let held { counted = true; count(held - zero) }
         if lift != nil { if t - heard > 0.06 { now = t; lock() } } else if held == nil, t - now > 0.03 { add(t) }
     }
 
     /// The finger just left. The first readings are the item alone. After them the trackpad fades the weight to nothing within half a second, so the rest is ignored.
     private func lock() {
         let c = (lift ?? []).sorted(); lift = nil; guard !c.isEmpty else { return }
-        var g = (c[(c.count - 1) / 2] + c[c.count / 2]) / 2
-        if !zeroing, (g - zero) * factor >= Self.smallest {       // an empty tap between tries does not end them
-            let same = tries.isEmpty ? false : abs(g - average) <= max(4, (average - zero) * 0.08)
-            tries = same ? tries + [g] : [g]; g = average
-        }
-        held = g; force.grams = g; more = 0; rough = false; fading = true
-        if zeroing { zero = g; zeroing = false; last = nil; tries = [] } else { keepLast() }
+        let g = (c[(c.count - 1) / 2] + c[c.count / 2]) / 2; held = g; force.grams = g; more = 0; rough = false; fading = true
+        if zeroing { zero = g; zeroing = false; last = nil; newItem() } else { keepLast(); count(g - zero) }
     }
-    private var average: Double { tries.reduce(0, +) / Double(max(1, tries.count)) }
-    /// The next weighing is something else, even if it weighs about the same.
-    public func newItem() { tries = []; if held != nil { held = zero; force.grams = zero; rough = false; burst = [] } }
     private func keepLast() { if grams >= Self.smallest { last = grams } }
     /// Weight with nothing touching: an item landing without a finger. Follows it up and stays at the top. The middle of a few readings, so one knock does not count.
     private func land(_ f: Force) {
@@ -80,9 +84,9 @@ public final class Scale {
         let top = burst.suffix(7).sorted()[min(burst.count, 7) / 2]; guard top >= 15 else { return }
         // Taking an item off knocks the pad too. That must not replace a weight.
         if let held, top <= (rough ? held : held * 1.15 + 8) { return }
-        held = top; force = Force(grams: top, x: f.x, y: f.y); rough = true; keepLast()
+        held = top; force = Force(grams: top, x: f.x, y: f.y); rough = true; counted = false; current = nil; keepLast()
     }
-    private func release() { held = nil; rough = false; fading = false; burst = []; lift = nil; more = 0; samples = [] }
+    private func release() { held = nil; current = nil; rough = false; fading = false; burst = []; lift = nil; more = 0; samples = [] }
 
     private func add(_ t: Double) {
         if samples.isEmpty { calmFrom = t }
@@ -94,8 +98,8 @@ public final class Scale {
         if zeroing { zero = mean(from: calmFrom); zeroing = false; last = nil } else if grams >= Self.smallest { last = grams }
     }
     /// Take off everything on the trackpad now, such as a bowl.
-    public func rezero() { tries = []; if let held { zero = held; last = nil } else { zeroing = true; calmFrom = now } }
-    public func reset() { samples = []; contacts = []; zero = 0; zeroing = false; last = nil; tries = []; total = false; release(); force = Force(grams: 0, x: 0.5, y: 0.5) }
+    public func rezero() { newItem(); if let held { zero = held; last = nil } else { zeroing = true; calmFrom = now } }
+    public func reset() { samples = []; contacts = []; zero = 0; zeroing = false; last = nil; newItem(); total = false; release(); force = Force(grams: 0, x: 0.5, y: 0.5) }
 
     private func mean(from: Double) -> Double { let s = samples.filter { $0.t >= from }; return s.isEmpty ? samples.last?.raw ?? 0 : s.reduce(0) { $0 + $1.raw } / Double(s.count) }
     private var isCalm: Bool { now - calmFrom >= Self.settle }
