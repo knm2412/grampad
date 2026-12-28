@@ -10,7 +10,7 @@ public final class Sheet {
     public private(set) var sag = [Double](repeating: 0, count: columns * rows)
     private var velocity = [Double](repeating: 0, count: columns * rows), owed = 0.0
     public var damping = 2.4
-    private let smooth = 60.0 / (cell * cell)       // cloth does not like short, sharp waves, so they die first
+    private let smooth = 22.0 / (cell * cell)       // cloth does not like short, sharp waves, so they die first
     public init() {}
 
     /// Light things still have to show, so depth grows slower than weight.

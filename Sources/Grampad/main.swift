@@ -27,7 +27,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuI
     @objc private func frame() {
         let t = now, gone = min(0.05, t - drawn); drawn = t
         if view.on { scale.tick(t) }
-        if window.occlusionState.contains(.visible) { view.animate(gone); view.needsDisplay = true }
+        if window.occlusionState.contains(.visible) { view.animate(gone); view.refresh() }
         if view.headline != spoken { spoken = view.headline; NSAccessibility.post(element: view!, notification: .valueChanged) }
     }
 
@@ -154,7 +154,7 @@ func shots(_ dir: String) {
     try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
     func shot(_ name: String, _ size: NSSize = NSSize(width: 860, height: 660), _ set: (ScaleView) -> Void) {
         let v = ScaleView(frame: NSRect(origin: .zero, size: size)); set(v); v.layoutSubtreeIfNeeded(); for _ in 0..<60 { v.animate(0) }; let r = v.bitmapImageRepForCachingDisplay(in: v.bounds)!, start = Date()
-        for _ in 0..<10 { v.needsDisplay = true; v.cacheDisplay(in: v.bounds, to: r) }; print(name, String(format: "%.1f ms a frame", Date().timeIntervalSince(start) * 100))
+        for _ in 0..<10 { v.refresh(); v.cacheDisplay(in: v.bounds, to: r) }; print(name, String(format: "%.1f ms a frame", Date().timeIntervalSince(start) * 100))
         try? r.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
     }
     func weigh(_ v: ScaleView, _ item: Double, _ seconds: Double = 2.6, finger: Bool = false) {
@@ -164,6 +164,8 @@ func shots(_ dir: String) {
         }
     }
     shot("start") { for _ in 0..<130 { $0.animate(1.0 / 60) } }
+    for k in 0..<6 { shot("move-\(k)") { v in v.on = true; v.scale.feed(0, force: Force(grams: 0, x: 0.5, y: 0.5)); for i in 0..<(40 + k * 9) { let t = Double(i) / 60; if i > 42 { v.scale.feed(t, contacts: [Contact(id: 1, x: 0.2, y: 0.35, pressure: 14)]); v.scale.feed(t, force: Force(grams: 194, x: 0.58, y: 0.5)) }; v.animate(1.0 / 60) } } }
+    for k in 0..<3 { shot("idle-\(k)") { v in for _ in 0..<(60 + k * 45) { v.animate(1.0 / 60) } } }
     shot("light") { weigh($0, 12) }
     /// The whole routine: a finger rests, the item lands, the finger lifts.
     func lifted(_ v: ScaleView, _ items: [Double]) {
@@ -223,7 +225,9 @@ extension Delegate {
         func weigh(_ g: Double) { v.scale.reset(); for f in [0.3, 0.6, 1, 1, 1, 1, 1, 0.5] { t += 0.012; v.scale.feed(t, force: Force(grams: g * f, x: 0.5, y: 0.5)) }; t += 0.1; v.scale.tick(t) }
         func files() -> [String] { ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).sorted() }
         key("l"); ok(!v.book.isHidden && v.book.entries.isEmpty, "L opens the logbook from the start screen"); key("n"); key(" "); ok(!v.on && v.asking == nil, "Other keys do nothing in it"); key("\u{1b}", 53); ok(v.book.isHidden, "Esc closes it")
-        ok(v.picture?.image(v.sheet, [], CGSize(width: 400, height: 200), .white, scale: 1) != nil, "The sheet draws")
+        ok(v.picture?.image(v.sheet, [], CGSize(width: 400, height: 200), .white, scale: 1) != nil, "The silk draws")
+        func bytes() -> Data? { v.clothPicture?.dataProvider?.data as Data? }; v.layoutSubtreeIfNeeded(); v.animate(0.016); v.refresh(); let one = bytes(); for _ in 0..<20 { v.animate(0.016) }; v.refresh(); let two = bytes()
+        ok(one != nil && two != nil && (one != two || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion), "The silk on screen moves from frame to frame")
         key("h"); let shown = !v.guide.isHidden; key("n"); key("h"); ok(shown && v.guide.isHidden && !v.on, "H opens and closes the guide"); key("h"); key("l"); key(" "); ok(v.guide.isHidden && v.book.isHidden && !v.on, "Space closes it without starting")
         key("n"); ok(v.asking == nil, "N without a weighing asks nothing")
         weigh(100); weigh(110); key("n"); ok(v.asking == 105 && !v.card.isHidden && !v.card.naming, "N asks about the average: \(v.asking ?? 0) g")
