@@ -16,12 +16,12 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuI
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 860, height: 660), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.title = "Grampad"; window.titlebarAppearsTransparent = true; window.titleVisibility = .hidden; window.appearance = NSAppearance(named: .darkAqua); window.contentMinSize = NSSize(width: 700, height: 580); window.isReleasedWhenClosed = false; window.delegate = self; window.center()
         view = ScaleView(frame: window.contentView!.bounds); window.contentView = view
-        view.unit = Unit(rawValue: store.string(forKey: "unit") ?? "") ?? .g; view.saved = store.array(forKey: "saved") as? [Double] ?? []
+        view.unit = Unit(rawValue: store.string(forKey: "unit") ?? "") ?? .g
         let f = store.double(forKey: "factor"); if f >= 0.5, f <= 2 { scale.factor = f }
-        view.act = { [weak self] in self?.perform($0) }; view.typed = { [weak self] in self?.finishCalibration($0) }; view.book.close = { [weak self] in self?.closeLogbook() }; view.book.files = { [weak self] in guard let f = self?.logbook.folder else { return }; try? FileManager.default.createDirectory(at: f, withIntermediateDirectories: true); NSWorkspace.shared.open(f) }
+        view.act = { [weak self] in self?.perform($0) }; view.typed = { [weak self] in self?.finishCalibration($0) }; view.guide.close = { [weak self] in self?.openGuide() }; view.book.close = { [weak self] in self?.uncover() }; view.book.files = { [weak self] in guard let f = self?.logbook.folder else { return }; try? FileManager.default.createDirectory(at: f, withIntermediateDirectories: true); NSWorkspace.shared.open(f) }
         view.book.delete = { [weak self] in do { try self?.logbook.delete($0); return nil } catch { return error.localizedDescription } }; view.card.answer = { [weak self] in self?.answer($0) }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in self?.run(false); self?.trackpad.forget() }
-        window.makeFirstResponder(view); if hidden { window.orderBack(nil); window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000)) } else { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }
+        window.makeFirstResponder(view); if hidden { window.orderBack(nil); window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000)) } else { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); if !store.bool(forKey: "guided") { openGuide() } }
         link = view.displayLink(target: self, selector: #selector(frame)); link?.add(to: .main, forMode: .common)
     }
     @objc private func frame() {
@@ -49,25 +49,22 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuI
 
     private func perform(_ a: ScaleView.Action) {
         switch a {
-        case .toggle: if view.asking == nil, view.book.isHidden { run(!view.on) }
+        case .toggle: if view.asking == nil, view.book.isHidden, view.guide.isHidden { run(!view.on) }
         case .stop: run(false)
         case .zero: scale.rezero(); log.append("\(now),space,,,,\n")
         case .units: view.unit = view.unit == .g ? .oz : .g; store.set(view.unit.rawValue, forKey: "unit")
-        case .save:
-            guard let g = scale.steady && scale.grams >= Scale.smallest ? scale.grams : scale.last else { say("Nothing to save yet. Wait for a steady reading"); return }
-            view.saved.append(g); store.set(view.saved, forKey: "saved"); say("Saved \(view.unit.text(g)) \(view.unit.rawValue)")
         case .calibrate:
             guard view.on, let raw = scale.calibrationReading else { say("First weigh something known, 20 g or more"); return }
             calibrating = raw; view.entry = ""
         case .drop: if scale.dropTry() { say("Last try removed"); log.append("\(now),drop,,,,\n") }
         case .logbook: openLogbook()
+        case .help: openGuide()
         case .next:
             guard let average = scale.average else { say("Weigh something first"); return }
             log.append("\(now),next,,,,\n"); resume = view.on; run(false)       // frees the pointer for the buttons
             view.note = nil; view.card.clear(); view.card.ask(); view.asking = average; window.makeFirstResponder(view)
         case .foil: guard view.on else { return }; scale.foil.toggle(); log.append("\(now),foil \(scale.foil),,,,\n"); say(scale.foil ? "Foil mode. Lay the strip, then press Space" : "Foil mode off")
         case .uncalibrate: scale.factor = 1; store.removeObject(forKey: "factor"); scale.reset(); say("Calibration removed")
-        case .clear: view.saved = []; store.removeObject(forKey: "saved")
         }
     }
     private func answer(_ a: LogCard.Answer) {
@@ -84,14 +81,21 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuI
     private func finishItem(_ message: String) {
         scale.nextItem(); view.asking = nil; window.makeFirstResponder(view); if resume { let foil = scale.foil; run(true); if foil { scale.foil = true } }; say(message)
     }
-    /// Works on every screen. Weighing pauses while the logbook is open, and goes on when it closes.
+    /// The logbook and the guide work on every screen. Weighing pauses while one is open, and goes on when it closes.
     private func openLogbook() {
-        guard view.book.isHidden else { closeLogbook(); return }
-        if view.on { let foil = scale.foil; run(false); paused = foil }
-        view.book.show(logbook.entries(), view.unit); view.animate(0); window.makeFirstResponder(view)
+        guard view.book.isHidden else { uncover(); return }
+        cover(); view.book.show(logbook.entries(), view.unit); view.animate(0)
     }
-    private func closeLogbook() {
-        view.book.isHidden = true; if view.asking != nil, view.card.naming { view.card.askName() } else { window.makeFirstResponder(view) }
+    private func openGuide() {
+        guard view.guide.isHidden else { if !hidden { store.set(true, forKey: "guided") }; uncover(); return }
+        cover(); view.guide.isHidden = false; view.guide.needsLayout = true; view.animate(0)
+    }
+    private func cover() {
+        if view.on { let foil = scale.foil; run(false); paused = foil }
+        view.book.isHidden = true; view.guide.isHidden = true; window.makeFirstResponder(view)
+    }
+    private func uncover() {
+        view.book.isHidden = true; view.guide.isHidden = true; if view.asking != nil, view.card.naming { view.card.askName() } else { window.makeFirstResponder(view) }
         if let foil = paused { paused = nil; run(true); if foil, view.on { scale.foil = true } }
     }
     private func finishCalibration(_ text: String?) {
@@ -124,16 +128,16 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuI
     private func buildMenu() {
         let bar = NSMenu(), app = NSMenu(), sub = NSMenu(title: "Scale")
         app.addItem(withTitle: "Quit Grampad", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        for (t, s) in [("Start", #selector(menuStart)), ("Switch Between g and oz", #selector(menuUnits)), ("Remove Calibration", #selector(menuUncalibrate)), ("Clear Saved Readings", #selector(menuClear)), ("Open Logbook", #selector(openLogbookMenu))] { sub.addItem(withTitle: t, action: s, keyEquivalent: s == #selector(openLogbookMenu) ? "l" : "").target = self }
+        for (t, s) in [("Start", #selector(menuStart)), ("Switch Between g and oz", #selector(menuUnits)), ("Remove Calibration", #selector(menuUncalibrate)), ("Open Logbook", #selector(openLogbookMenu)), ("How to Weigh", #selector(menuGuide))] { sub.addItem(withTitle: t, action: s, keyEquivalent: s == #selector(openLogbookMenu) ? "l" : "").target = self }
         for m in [app, sub] { let i = NSMenuItem(); i.submenu = m; bar.addItem(i) }
         NSApp.mainMenu = bar
     }
     @objc private func menuStart() { perform(.toggle) }
     @objc private func menuUnits() { perform(.units) }
     @objc private func menuUncalibrate() { perform(.uncalibrate) }
+    @objc private func menuGuide() { openGuide() }
     @objc private func openLogbookMenu() { openLogbook() }
-    @objc private func menuClear() { perform(.clear) }
-    func validateMenuItem(_ i: NSMenuItem) -> Bool { i.action == #selector(menuUncalibrate) ? scale.factor != 1 : i.action == #selector(menuClear) ? !view.saved.isEmpty : true }
+    func validateMenuItem(_ i: NSMenuItem) -> Bool { i.action == #selector(menuUncalibrate) ? scale.factor != 1 : true }
 }
 
 /// --listen <seconds>: prints what the trackpad reports, without a window.
@@ -161,9 +165,19 @@ func shots(_ dir: String) {
     }
     shot("start") { for _ in 0..<130 { $0.animate(1.0 / 60) } }
     shot("light") { weigh($0, 12) }
-    shot("steady") { weigh($0, 182); $0.saved = [48, 183, 181] }
+    /// The whole routine: a finger rests, the item lands, the finger lifts.
+    func lifted(_ v: ScaleView, _ items: [Double]) {
+        v.on = true; var t = 1.0; for g in items {
+            for i in 0..<120 { t += 0.008; let all = 14 + (i > 60 ? g : 0); v.scale.feed(t, contacts: [Contact(id: 1, x: 0.2, y: 0.35, pressure: 14)]); v.scale.feed(t, force: Force(grams: all, x: 0.56, y: 0.5)); v.animate(0.008) }
+            t += 0.008; v.scale.feed(t, contacts: []); for _ in 0..<4 { t += 0.008; v.scale.feed(t, force: Force(grams: g, x: 0.58, y: 0.5)) }; for _ in 0..<120 { t += 1.0 / 60; v.scale.tick(t); v.animate(1.0 / 60) }
+            if g != items.last { t += 0.5; for _ in 0..<10 { t += 0.008; v.scale.feed(t, contacts: [Contact(id: 1, x: 0.2, y: 0.35, pressure: 14)]) }; t += 0.008; v.scale.feed(t, contacts: []); for _ in 0..<4 { t += 0.008; v.scale.feed(t, force: Force(grams: 0, x: 0.5, y: 0.5)) }; t += 0.5; v.scale.tick(t) }
+        }
+    }
+    shot("steady") { lifted($0, [181, 183, 182]) }
+    shot("guide") { $0.guide.isHidden = false }
+    shot("guide-small", NSSize(width: 700, height: 580)) { $0.guide.isHidden = false }
     shot("finger") { weigh($0, 96, 0.8, finger: true) }
-    shot("landing-small", NSSize(width: 700, height: 580)) { weigh($0, 1204, 0.35); $0.unit = .oz; $0.saved = Array(repeating: 1204, count: 12) }
+    shot("landing-small", NSSize(width: 700, height: 580)) { weigh($0, 1204, 0.35); $0.unit = .oz }
     shot("rough-small", NSSize(width: 700, height: 580)) { v in v.on = true; for (i, g) in [90, 200, 340, 400, 410, 405, 408, 410, 300, 200, 90].enumerated() { v.scale.feed(Double(i) * 0.012, force: Force(grams: Double(g), x: 0.4, y: 0.5)) }; for i in 0..<120 { v.scale.tick(0.2 + Double(i) / 60); v.animate(1.0 / 60) } }
     shot("below-small", NSSize(width: 700, height: 580)) { v in v.on = true; for i in 0..<60 { v.scale.feed(Double(i) / 100, contacts: [Contact(id: 1, x: 0.3, y: 0.4, pressure: 0)]); v.scale.feed(Double(i) / 100, force: Force(grams: 0, x: 0.5, y: 0.5)) } }
     shot("heavy-wide", NSSize(width: 1400, height: 860)) { weigh($0, 2210) }
@@ -171,7 +185,8 @@ func shots(_ dir: String) {
     shot("ask") { pile($0); $0.asking = 182; $0.card.ask() }
     shot("name-small", NSSize(width: 700, height: 580)) { pile($0); $0.asking = 182; $0.card.askName() }
     func book(_ v: ScaleView, _ e: [(String, String, String, Int)]) { v.book.show(e.map { Logbook.Entry(file: URL(fileURLWithPath: "/" + $0.0), name: $0.0, g: $0.1, oz: $0.2, tries: $0.3, weighed: "28 December 2026 at 11:10 AM") }, .g) }
-    shot("logbook-small", NSSize(width: 700, height: 580)) { book($0, [("JBL Earbuds", "53 g", "1.87 oz", 4), ("A very long name that somebody typed for a thing in the house", "1204 g", "42.47 oz", 1), ("Phone", "171 g", "6.03 oz", 2)]) }
+    shot("logbook-small", NSSize(width: 700, height: 580)) { book($0, [("Earbuds", "53 g", "1.87 oz", 4), ("A very long name that somebody typed for a thing in the house", "1204 g", "42.47 oz", 1), ("Phone", "171 g", "6.03 oz", 2)]) }
+    shot("logbook") { book($0, [("Headphones", "248 g", "8.75 oz", 3), ("Phone", "171 g", "6.03 oz", 2), ("Apple", "182 g", "6.42 oz", 3), ("House key", "11 g", "0.39 oz", 4)]) }
     shot("logbook-empty") { book($0, []) }
     shot("calibrate") { weigh($0, 52); $0.entry = "50" }
 }
@@ -179,7 +194,7 @@ func shots(_ dir: String) {
 extension Delegate {
     /// Swipes a row with made-up trackpad events and clicks the red button. Takes a picture before the click.
     private func trySwipe(_ dir: String, _ ok: (Bool, String) -> Void) -> Bool {
-        let book = view.book, w = window!; run(false); view.asking = nil; paused = nil; closeLogbook()
+        let book = view.book, w = window!; run(false); view.asking = nil; paused = nil; uncover()
         for (n, g) in [("Phone", 171.0), ("Mug", 342)] { _ = try? logbook.save(n, grams: g, tries: [g]); usleep(20_000) }
         func pump(_ s: Double) { let end = Date(timeIntervalSinceNow: s); while let e = NSApp.nextEvent(matching: .any, until: end, inMode: .default, dequeue: true) { NSApp.sendEvent(e) } }
         openLogbook(); pump(0.4); let names = book.entries.map(\.name); ok(names == ["Mug", "Phone", "Nut 2"], "Rows are newest first: \(names)")
@@ -208,6 +223,7 @@ extension Delegate {
         func weigh(_ g: Double) { v.scale.reset(); for f in [0.3, 0.6, 1, 1, 1, 1, 1, 0.5] { t += 0.012; v.scale.feed(t, force: Force(grams: g * f, x: 0.5, y: 0.5)) }; t += 0.1; v.scale.tick(t) }
         func files() -> [String] { ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).sorted() }
         key("l"); ok(!v.book.isHidden && v.book.entries.isEmpty, "L opens the logbook from the start screen"); key("n"); key(" "); ok(!v.on && v.asking == nil, "Other keys do nothing in it"); key("\u{1b}", 53); ok(v.book.isHidden, "Esc closes it")
+        key("h"); let shown = !v.guide.isHidden; key("n"); key("h"); ok(shown && v.guide.isHidden && !v.on, "H opens and closes the guide"); key("h"); key("l"); key(" "); ok(v.guide.isHidden && v.book.isHidden && !v.on, "Space closes it without starting")
         key("n"); ok(v.asking == nil, "N without a weighing asks nothing")
         weigh(100); weigh(110); key("n"); ok(v.asking == 105 && !v.card.isHidden && !v.card.naming, "N asks about the average: \(v.asking ?? 0) g")
         key("l"); let there = !v.book.isHidden; key("l"); ok(there && v.book.isHidden && v.asking == 105 && !v.card.naming, "L opens and closes it over the question, which stays")

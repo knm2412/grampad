@@ -2,25 +2,37 @@
 
 Weighs small things on a MacBook trackpad.
 
-![A ball sinking into a purple sheet, reading 182 g](docs/steady.png)
+![A ball sinking into a purple sheet, reading 182 g, with an average of three tries](docs/steady.png)
 
 The sheet is your trackpad. It sags under whatever you put on it, and the window heats up from blue to red as the weight grows.
 
 *Pictures made with simulated weights.*
 
-## Weigh something
+## Get it
 
-You need a Mac with a Force Touch trackpad, macOS 14 or later, and the Xcode Command Line Tools (`xcode-select --install`).
+**[Download Grampad](https://github.com/knm2412/grampad/releases/latest/download/Grampad.zip)**
+
+You need a MacBook with Apple silicon (M1 or later) and macOS 14 or later. It has only been tested on an M2 MacBook Air so far.
+
+1. Unzip it and move Grampad to your Applications folder.
+2. Open it. macOS says it cannot check the app, because it is not signed with a paid Apple developer account. Click Done.
+3. Go to System Settings, Privacy & Security, scroll down and click Open Anyway. You only do this once.
+
+Or build it yourself with the Xcode Command Line Tools (`xcode-select --install`):
 
 ```sh
 ./build.sh
 open build/Grampad.app
 ```
 
+## Weigh something
+
+![Four steps: rest a finger, put the item beside it, lift the finger, take the item off and tap once](docs/guide.png)
+
 1. Press Space to start. The pointer freezes so the item cannot click on anything.
 2. Hold one finger on the trackpad. This keeps it awake.
 3. Put the item on beside your finger.
-4. Lift your finger. The weight is taken just after it leaves, so it does not matter how still you held it. Return saves the reading.
+4. Lift your finger. The weight is taken just after it leaves, so it does not matter how still you held it.
 5. Take the item off and tap the trackpad once before the next one. The trackpad falls asleep and calls whatever is on it zero, so without the tap it can start below zero and read too light. If that happens, Grampad says so and does not count the try.
 
 One try can be off by a gram or two. Weigh the same item again as often as you like: the average of all its tries shows under the number. Delete drops the last try if it slipped.
@@ -29,6 +41,8 @@ Press N when you are done with an item. Grampad asks whether to log it. If you d
 
 Press L to see the logbook. Swipe a row left with two fingers and click the red Delete button to delete it. With a mouse, right-click the row. Deleted items go to the Trash.
 
+![The logbook, with a name, tries, date and weight on each row](docs/logbook.png)
+
 **Without a finger:** just put the item down. From about 20 g its own weight wakes the trackpad. This is only a rough weight, because the trackpad catches it while your hand is still letting go.
 
 **With foil (experimental):** press F and lay a strip of kitchen foil from the metal beside the trackpad onto its edge. The idea is that the trackpad takes it for a very still finger and stays awake. If the screen says "Foil sensed", press Space to zero and use it like a kitchen scale.
@@ -36,18 +50,16 @@ Press L to see the logbook. Swipe a row left with two fingers and click the red 
 | Key | |
 |---|---|
 | Space | Zero, for example with a bowl on |
-| Return | Save the reading |
 | U | Grams or ounces |
 | K | Calibrate |
 | N | Next item: log this one or not |
 | Delete | Drop the last try |
 | L | Open or close the logbook, on any screen (Command-L while typing a name). Weighing goes on when you close it |
+| H | How to weigh |
 | F | Foil mode on or off |
 | Esc | Stop, and free the pointer |
 
 **Calibrate:** weigh something you know, 20 g or more, then press K and type its real weight. Ten US nickels are 50 g.
-
-![A heavier item just after landing, with ripples](docs/landing.png)
 
 ## What to expect
 
@@ -79,3 +91,5 @@ swift run -c release Grampad --listen 10   # prints what the trackpad reports fo
 The app keeps a log of the last ten weighings in `~/Library/Logs/Grampad`. They stay on your Mac.
 
 [TrackWeight](https://github.com/KrishKrosh/TrackWeight) weighed things on a trackpad first and found that the pressure values are in grams.
+
+[MIT license](LICENSE)
