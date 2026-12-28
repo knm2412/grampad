@@ -51,8 +51,9 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuI
             guard let g = scale.steady && scale.grams >= Scale.smallest ? scale.grams : scale.last else { say("Nothing to save yet. Wait for a steady reading"); return }
             view.saved.append(g); store.set(view.saved, forKey: "saved"); say("Saved \(view.unit.text(g)) \(view.unit.rawValue)")
         case .calibrate:
-            guard view.on, let raw = scale.calibrationReading else { say("Weigh something you know first, 20 g or more. Ten US nickels are 50 g"); return }
+            guard view.on, let raw = scale.calibrationReading else { say("First weigh something known, 20 g or more"); return }
             calibrating = raw; view.entry = ""
+        case .foil: guard view.on else { return }; scale.foil.toggle(); say(scale.foil ? "Foil mode. Lay the strip, then press Space" : "Foil mode off")
         case .uncalibrate: scale.factor = 1; store.removeObject(forKey: "factor"); scale.reset(); say("Calibration removed")
         case .clear: view.saved = []; store.removeObject(forKey: "saved")
         }
@@ -68,7 +69,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuI
     private func run(_ on: Bool) {
         guard on != view.on, !on || NSApp.isActive else { return }
         if on {
-            scale.reset(); view.note = nil; log = ["time,kind,trackpad says,grams,steady,last\n"]
+            scale.foil = false; view.note = nil; log = ["time,kind,trackpad says,grams,steady,last\n"]
             if let problem = trackpad.start(touches: { [weak self] in self?.receive($0, $1) }, force: { [weak self] in self?.receive($0) }) { say(problem); return }
             view.on = true; window.makeFirstResponder(view)
             NSApp.presentationOptions = [.hideDock, .hideMenuBar, .disableProcessSwitching]       // macOS undoes this on quit
@@ -126,6 +127,7 @@ func shots(_ dir: String) {
     shot("steady") { weigh($0, 182); $0.saved = [48, 183, 181] }
     shot("finger") { weigh($0, 96, 0.8, finger: true) }
     shot("landing-small", NSSize(width: 700, height: 580)) { weigh($0, 1204, 0.35); $0.unit = .oz; $0.saved = Array(repeating: 1204, count: 12) }
+    shot("rough-small", NSSize(width: 700, height: 580)) { v in v.on = true; for (i, g) in [90, 200, 340, 400, 410, 405, 408, 410, 300, 200, 90].enumerated() { v.scale.feed(Double(i) * 0.012, force: Force(grams: Double(g), x: 0.4, y: 0.5)) }; for i in 0..<120 { v.scale.tick(0.2 + Double(i) / 60); v.animate(1.0 / 60) } }
     shot("heavy-wide", NSSize(width: 1400, height: 860)) { weigh($0, 2210) }
     shot("calibrate") { weigh($0, 52); $0.entry = "50" }
 }

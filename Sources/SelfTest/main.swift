@@ -7,20 +7,22 @@ func ok(_ c: Bool, _ s: String) { print((c ? "ok    " : "FAIL  ") + s); if !c { 
 // Repeatable noise.
 var seed: UInt64 = 7
 func noise(_ size: Double) -> Double { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return (Double(seed >> 33) / Double(1 << 31) * 2 - 1) * size }
+let strip = [Contact(id: 5, x: 0.02, y: 0.5, pressure: 0)]
 final class Bench {
     let s = Scale(); var t = 100.0
+    init(foil: Bool = false) { if foil { s.foil = true } }
     /// The whole pad's force for some seconds, as the trackpad reports it: whole numbers, a little noisy.
-    func hold(_ seconds: Double, _ grams: Double, shake: Double = 1.5, touches: [Contact] = []) { for _ in 0..<Int(seconds * 100) { t += 0.01; s.feed(t, contacts: touches); s.feed(t, force: Force(grams: (grams + noise(shake)).rounded(), x: 0.5, y: 0.5)) } }
+    func hold(_ seconds: Double, _ grams: Double, shake: Double = 1.5, touches: [Contact]? = nil) { for _ in 0..<Int(seconds * 100) { t += 0.01; s.feed(t, contacts: touches ?? (s.foil ? strip : [])); s.feed(t, force: Force(grams: (grams + noise(shake)).rounded(), x: 0.5, y: 0.5)) } }
     func quiet(_ seconds: Double) { for _ in 0..<Int(seconds * 60) { t += 1 / 60; s.tick(t) } }
 }
 func near(_ a: Double?, _ b: Double, _ by: Double = 1) -> Bool { abs((a ?? .infinity) - b) < by }
 
-do { let b = Bench(); b.hold(1.5, 0); ok(b.s.empty && b.s.last == nil && near(b.s.grams, 0), "Empty reads 0"); b.hold(0.3, 180); ok(!b.s.steady && near(b.s.grams, 180, 3), "An item shows at once, not yet steady")
+do { let b = Bench(foil: true); b.hold(1.5, 0); ok(b.s.empty && b.s.last == nil && near(b.s.grams, 0), "Empty reads 0"); b.hold(0.3, 180); ok(!b.s.steady && near(b.s.grams, 180, 3), "An item shows at once, not yet steady")
     b.hold(1.5, 180); ok(b.s.steady && near(b.s.grams, 180), "180 g settles to \(b.s.grams.rounded()) g, with no finger"); ok(b.s.wobble > 0.3 && b.s.wobble < 3, "Wobble is reported")
     b.hold(60, 180); ok(near(b.s.grams, 180), "A minute later it still reads 180 g"); b.hold(1.5, 0); ok(b.s.empty && near(b.s.last, 180), "Taking it off reads 0 and keeps 180 g for saving") }
-do { let b = Bench(); b.hold(0.1, 0); b.hold(0.2, 40); b.quiet(2); ok(b.s.steady && near(b.s.grams, 40, 2), "The trackpad going quiet does not lose the item"); b.quiet(30); ok(near(b.s.grams, 40, 2), "Even for half a minute") }
-do { let b = Bench(); b.hold(1.5, 5); ok(near(b.s.last, 5), "5 g is enough to read") }
-do { let b = Bench(); b.hold(1.5, 300); b.s.rezero(); ok(b.s.zeroing, "Space starts zeroing"); b.hold(1.2, 300); ok(!b.s.zeroing && near(b.s.grams, 0), "Zeroing takes off a bowl"); b.hold(1.5, 350); ok(near(b.s.grams, 50), "What goes in the bowl reads alone")
+do { let b = Bench(foil: true); b.hold(0.1, 0); b.hold(0.2, 40); b.quiet(2); ok(b.s.steady && near(b.s.grams, 40, 2), "The trackpad going quiet does not lose the item"); b.quiet(30); ok(near(b.s.grams, 40, 2), "Even for half a minute") }
+do { let b = Bench(foil: true); b.hold(1.5, 5); ok(near(b.s.last, 5), "5 g is enough to read") }
+do { let b = Bench(foil: true); b.hold(1.5, 300); b.s.rezero(); ok(b.s.zeroing, "Space starts zeroing"); b.hold(1.2, 300); ok(!b.s.zeroing && near(b.s.grams, 0), "Zeroing takes off a bowl"); b.hold(1.5, 350); ok(near(b.s.grams, 50), "What goes in the bowl reads alone")
     b.hold(1.5, 0); ok(near(b.s.grams, -300), "Bowl gone: below zero, and it does not zero by itself"); ok(near(b.s.last, 50), "The weight in the bowl is still kept") }
 /// A shaky finger wakes the pad, an item lands, the finger lifts, and the pad reports a few more times. Force comes before touches, as on the real thing.
 func wake(_ b: Bench, item: Double, after: [Double]? = nil, sensed: Bool = false) {
@@ -36,11 +38,20 @@ do { let b = Bench(); wake(b, item: 142); ok(b.s.locked && near(b.s.last, 142, 5
     b.s.rezero(); ok(b.s.empty && !b.s.zeroing, "A weighed bowl can be zeroed"); wake(b, item: 192, after: [192, 192]); ok(near(b.s.grams, 50, 6), "And filled") }
 do { let b = Bench(); wake(b, item: 60, after: []); ok(near(b.s.last, 60, 2), "One reading after the lift is enough"); wake(b, item: 0); ok(b.s.empty, "Touching the empty trackpad brings it back to 0") }
 do { let b = Bench(); wake(b, item: 400, after: Array(repeating: 400, count: 100), sensed: true); ok(b.s.locked && near(b.s.grams, 400, 2), "A big item the trackpad still senses locks too"); b.hold(1.5, 480); ok(near(b.s.grams, 480, 2), "Adding more to it shows") }
-do { let b = Bench(); for i in 0..<20 { b.hold(0.2, i % 2 == 0 ? 60 : 160) }; ok(!b.s.steady && b.s.last == nil, "Pressing up and down is never steady") }
+/// Reports with nothing touching, 12 ms apart, then silence.
+func land(_ b: Bench, _ g: [Double]) { for v in g { b.t += 0.012; b.s.feed(b.t, force: Force(grams: v, x: 0.35, y: 0.6)); b.s.tick(b.t) }; b.quiet(2) }
+do { // Three real landings of a big object without a finger, from the log of 28 December 2026.
+    let a = Bench(), b = Bench(), c = Bench(); land(a, [173, 188, 212, 228, 239, 263, 293, 306, 338, 355, 356, 380, 406, 406, 430, 414, 406, 395, 408, 326, 285, 270, 228, 193, 178, 153, 142, 122, 110, 93, 86, 73, 68, 64, 57, 44, 34, 28])
+    land(b, [297, 347, 393, 420, 428, 439, 384, 377, 401, 394, 418, 442, 431, 444, 460, 437, 444, 415, 419, 429, 409, 424, 408, 417, 397, 406, 383, 389, 393, 367, 371, 376, 353, 357, 363, 342, 325, 298, 268, 240, 212, 190, 180, 156, 121, 71, 49, 28, 15]); land(c, [112, 87, 90, 139, 177, 207, 288, 326, 368])
+    ok(near(a.s.grams, 406, 6) && near(b.s.grams, 440, 8) && near(c.s.grams, 368, 1), "No finger: real landings keep their top: \(a.s.grams), \(b.s.grams), \(c.s.grams) g"); ok(a.s.rough && a.s.last == a.s.grams && a.s.calibrationReading == nil, "They count as rough, and cannot calibrate")
+    let g = b.s.grams; land(b, [23, 21, 24, 18, 15, 9, 4]); ok(b.s.grams == g, "Knocking the pad while taking it off changes nothing"); wake(b, item: 0); ok(b.s.empty && !b.s.rough, "A tap clears it") }
+do { let b = Bench(); wake(b, item: 54, after: [54, 50, 50, 46, 43, 39, 35, 32, 29, 26, 23, 20, 16, 13, 9]); let g = b.s.grams; land(b, [23, 21, 24, 18, 15, 9, 4]); ok(b.s.grams == g && !b.s.rough, "A weight from a finger lift is not replaced by a knock"); land(b, [2, 1, 2]); land(b, [90, 150, 200, 210, 205, 208, 207, 160, 90]); ok(b.s.rough && near(b.s.grams, 207, 4), "But a heavier item landing is") }
+do { let b = Bench(); land(b, [0, 0, 18]); ok(b.s.empty, "A single stray report is not an item") }
+do { let b = Bench(foil: true); for i in 0..<20 { b.hold(0.2, i % 2 == 0 ? 60 : 160) }; ok(!b.s.steady && b.s.last == nil, "Pressing up and down is never steady") }
 do { let b = Bench(); b.hold(1.5, 230, touches: [Contact(id: 1, x: 0.2, y: 0.5, pressure: 30)]); ok(near(b.s.grams, 230) && b.s.finger, "Touches are not counted twice")
     let ball = b.s.things.first { !$0.finger }; ok(b.s.things.count == 2 && near(ball?.x, (230 * 0.5 - 30 * 0.2) / 200, 0.02), "The ball is drawn where the item is, not at the shared balance point") }
 do { let b = Bench(); for _ in 0..<200 { b.t += 0.008; b.s.feed(b.t, force: Force(grams: 0, x: 0.5, y: 0.5)); b.s.feed(b.t, contacts: [Contact(id: 3, x: 0.5, y: 0.5, pressure: (90 + noise(2)).rounded(), finger: false)]) }; ok(near(b.s.last, 90, 2), "A Mac without the whole-pad force falls back to touches") }
-do { let b = Bench(); b.hold(1.5, 0); ok(b.s.calibrationReading == nil, "Nothing on the scale: cannot calibrate"); b.hold(1.5, 55); let r = b.s.calibrationReading ?? 0
+do { let b = Bench(foil: true); b.hold(1.5, 0); ok(b.s.calibrationReading == nil, "Nothing on the scale: cannot calibrate"); b.hold(1.5, 55); let r = b.s.calibrationReading ?? 0
     ok(b.s.calibrate(raw: r, real: 50) && near(b.s.grams, 50, 0.01), "Calibrating makes 55 read 50"); ok(!b.s.calibrate(raw: r, real: 500) && !b.s.calibrate(raw: r, real: 0) && near(b.s.factor, 50 / r, 1e-9), "A wild number is refused and changes nothing") }
 do { let s = Sheet(), l = Sheet.Load(x: 60, y: 36, radius: 6, depth: 10); for _ in 0..<300 { s.advance(1 / 60, [l]) }; let mid = s.sag(x: 60, y: 36), near = s.sag(x: 80, y: 36), edge = s.sag(x: 0, y: 36)
     ok(abs(mid - 10) < 1.5 && near > 0.5 && near < mid && edge == 0, "The sheet sags under a load and is fixed at its edges"); for _ in 0..<600 { s.advance(1 / 60, []) }; ok(s.sag.allSatisfy { abs($0) < 0.05 }, "It goes flat again")

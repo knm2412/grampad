@@ -18,11 +18,15 @@ open build/Grampad.app
 ```
 
 1. Press Space to start. The pointer freezes so the item cannot click on anything.
-2. Hold one finger on the trackpad. This wakes it up.
+2. Hold one finger on the trackpad. This keeps it awake.
 3. Put the item on beside your finger.
 4. Lift your finger. The weight is taken just after it leaves, so it does not matter how still you held it. Return saves the reading.
 
 For the next item, take the first one off and start again from step 2.
+
+**Without a finger:** just put the item down. From about 20 g its own weight wakes the trackpad. This is only a rough weight, because the trackpad catches it while your hand is still letting go.
+
+**With foil (experimental):** press F and lay a strip of kitchen foil from the metal beside the trackpad onto its edge. The idea is that the trackpad takes it for a very still finger and stays awake. If the screen says "Foil sensed", press Space to zero and use it like a kitchen scale.
 
 | Key | |
 |---|---|
@@ -30,6 +34,7 @@ For the next item, take the first one off and start again from step 2.
 | Return | Save the reading |
 | U | Grams or ounces |
 | K | Calibrate |
+| F | Foil mode on or off |
 | Esc | Stop, and free the pointer |
 
 **Calibrate:** weigh something you know, 20 g or more, then press K and type its real weight. Ten US nickels are 50 g.
@@ -51,7 +56,7 @@ For the next item, take the first one off and start again from step 2.
 
 Swift, AppKit and Metal. The weight comes from MultitouchSupport, a private macOS framework, so a macOS update could break it and the app cannot go on the App Store.
 
-The framework reports pressure in two ways. Each touch has its own, and there is also the force on the whole pad with its balance point. Both stop when the trackpad sleeps, and only something like skin wakes it. But the whole-pad force keeps coming for a moment after the last finger lifts. The first few readings are the item alone, and then the trackpad fades them to zero within half a second. Grampad locks the weight on those first few.
+The framework reports pressure in two ways. Each touch has its own, and there is also the force on the whole pad with its balance point. Without a touch, the trackpad fades any weight to zero within about a second and goes to sleep. When a finger lifts, the first few readings are the item alone, and Grampad locks the weight on those. When an item lands without a finger, Grampad keeps the top of the readings.
 
 - `Sources/ScaleCore`: averaging, steadiness, zeroing, calibration, and the physics of the sheet. No trackpad code, so it can be tested alone.
 - `Sources/Grampad`: the app, the drawing and the trackpad reader.

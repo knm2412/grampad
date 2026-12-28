@@ -2,7 +2,7 @@ import AppKit
 import ScaleCore
 
 final class ScaleView: NSView {
-    enum Action { case toggle, stop, zero, save, units, calibrate, uncalibrate, clear }
+    enum Action { case toggle, stop, zero, save, units, calibrate, foil, uncalibrate, clear }
     let scale = Scale()
     var on = false, unit = Unit.g, saved: [Double] = [], entry: String?, note: String?
     var act: ((Action) -> Void)?, typed: ((String?) -> Void)?       // typed(nil) cancels
@@ -32,7 +32,7 @@ final class ScaleView: NSView {
             return
         }
         if e.keyCode == 53 { act?(.stop) } else if enter { act?(.save) }
-        else { switch key { case " ": act?(on ? .zero : .toggle); case "u": act?(.units); case "k": act?(.calibrate); default: super.keyDown(with: e) } }
+        else { switch key { case " ": act?(on ? .zero : .toggle); case "u": act?(.units); case "k": act?(.calibrate); case "f": act?(.foil); default: super.keyDown(with: e) } }
     }
 
     var headline: String {
@@ -42,8 +42,8 @@ final class ScaleView: NSView {
         if scale.zeroing { return scale.finger ? "Lift your finger to zero" : "Zeroing" }
         if scale.grams > Scale.heavy { return "Too heavy. Take it off the trackpad" }
         if scale.finger { return "Put the item on, then lift your finger" }
-        if scale.empty { return "Hold one finger on the trackpad" }
-        if scale.steady { return scale.grams < 0 ? "Below zero. Press Space to zero again" : scale.locked ? "Weighed" : "Steady" }
+        if scale.empty { return !scale.foil ? "Put the item down, or hold a finger first" : scale.contacts.isEmpty ? "Foil not sensed. Press it flat or move it" : "Foil sensed. Put something on" }
+        if scale.steady { return scale.grams < 0 ? "Below zero. Press Space to zero again" : scale.rough ? "Rough weight. Hold a finger for a closer one" : scale.locked ? "Weighed" : "Steady" }
         return "Settling"
     }
     override func accessibilityValue() -> Any? { "\(headline). \(unit.text(scale.grams)) \(unit == .g ? "grams" : "ounces")" }
@@ -98,7 +98,7 @@ final class ScaleView: NSView {
             let y = 78 + CGFloat(row) * 27; text("\(i + 1)", 14, .regular, 0.9).draw(at: NSPoint(x: x, y: y + 2)); let v = text("\(unit.text(saved[i])) \(unit.rawValue)", 18, .bold); v.draw(at: NSPoint(x: x + side - v.size().width, y: y))
         }
         if entry == nil {
-            var at = m; for (key, what) in on ? [("Space", "zero"), ("Return", "save"), ("U", "g or oz"), ("K", "calibrate"), ("Esc", "stop")] : [("Space", "start"), ("U", "g or oz")] {
+            var at = m; for (key, what) in on ? [("Space", "zero"), ("Return", "save"), ("U", "g or oz"), ("K", "calibrate"), ("F", scale.foil ? "foil off" : "foil on"), ("Esc", "stop")] : [("Space", "start"), ("U", "g or oz")] {
                 let k = text(key, 14, .bold), d = text(what, 14, .regular, 0.92); k.draw(at: NSPoint(x: at, y: b.height - 38)); d.draw(at: NSPoint(x: at + k.size().width + 6, y: b.height - 38)); at += k.size().width + d.size().width + 30
             }
         }
