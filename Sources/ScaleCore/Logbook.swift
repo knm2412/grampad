@@ -23,4 +23,20 @@ public struct Logbook {
         }
         throw CocoaError(.fileWriteFileExists)
     }
+
+    /// One logged item, read back from its file.
+    public struct Entry { public let file: URL, name: String, g: String, oz: String, tries: Int, weighed: String
+        public init(file: URL, name: String, g: String, oz: String, tries: Int, weighed: String) { self.file = file; self.name = name; self.g = g; self.oz = oz; self.tries = tries; self.weighed = weighed } }
+    /// Everything in the folder, newest first. The user may have changed or added files, so nothing in them is taken for granted.
+    public func entries() -> [Entry] {
+        let all = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.creationDateKey], options: .skipsHiddenFiles)) ?? []
+        func made(_ f: URL) -> Date { (try? f.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? .distantPast }
+        return all.filter { $0.pathExtension == "txt" }.map { ($0, made($0)) }.sorted { ($0.1, $1.0.path) > ($1.1, $0.0.path) }.map { f, _ in
+            let lines = ((try? String(contentsOf: f, encoding: .utf8)) ?? "").components(separatedBy: .newlines); func value(_ k: String) -> String { lines.first { $0.hasPrefix(k + ": ") }.map { String($0.dropFirst(k.count + 2)) } ?? "" }
+            let average = value("Average").components(separatedBy: " ("), tries = value("Tries")
+            return Entry(file: f, name: f.deletingPathExtension().lastPathComponent, g: average[0], oz: average.count > 1 ? average[1].replacingOccurrences(of: ")", with: "") : average[0], tries: tries.isEmpty ? 0 : tries.components(separatedBy: ", ").count, weighed: value("Weighed"))
+        }
+    }
+    /// Moves the file to the Trash, so a slip can be undone.
+    public func delete(_ e: Entry) throws { try FileManager.default.trashItem(at: e.file, resultingItemURL: nil) }
 }

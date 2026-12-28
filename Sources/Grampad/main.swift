@@ -3,8 +3,9 @@ import ScaleCore
 
 final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
     fileprivate var window: NSWindow!, view: ScaleView!
-    private var link: CADisplayLink?, noteTimer: Timer?, calibrating: Double?, spoken = "", drawn = 0.0, log: [String] = [], resume = false, paused: Bool?       // paused for the logbook, and whether foil mode was on
-    fileprivate var open: (URL) -> Void = { NSWorkspace.shared.open($0) }
+    private var link: CADisplayLink?, noteTimer: Timer?, calibrating: Double?, spoken = "", drawn = 0.0, log: [String] = [], resume = false
+    fileprivate var paused: Bool?       // paused for the logbook, and whether foil mode was on
+    fileprivate var hidden = false       // for checks: a window far off the screen that never comes to the front
     fileprivate var logbook = Logbook(folder: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Grampad Logbook"))
     private let trackpad = Trackpad(), store = UserDefaults.standard
     private var scale: Scale { view.scale }
@@ -17,9 +18,10 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuI
         view = ScaleView(frame: window.contentView!.bounds); window.contentView = view
         view.unit = Unit(rawValue: store.string(forKey: "unit") ?? "") ?? .g; view.saved = store.array(forKey: "saved") as? [Double] ?? []
         let f = store.double(forKey: "factor"); if f >= 0.5, f <= 2 { scale.factor = f }
-        view.act = { [weak self] in self?.perform($0) }; view.typed = { [weak self] in self?.finishCalibration($0) }; view.card.answer = { [weak self] in self?.answer($0) }
+        view.act = { [weak self] in self?.perform($0) }; view.typed = { [weak self] in self?.finishCalibration($0) }; view.book.close = { [weak self] in self?.closeLogbook() }; view.book.files = { [weak self] in guard let f = self?.logbook.folder else { return }; try? FileManager.default.createDirectory(at: f, withIntermediateDirectories: true); NSWorkspace.shared.open(f) }
+        view.book.delete = { [weak self] in do { try self?.logbook.delete($0); return nil } catch { return error.localizedDescription } }; view.card.answer = { [weak self] in self?.answer($0) }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in self?.run(false); self?.trackpad.forget() }
-        window.makeKeyAndOrderFront(nil); window.makeFirstResponder(view); NSApp.activate(ignoringOtherApps: true)
+        window.makeFirstResponder(view); if hidden { window.orderBack(nil); window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000)) } else { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }
         link = view.displayLink(target: self, selector: #selector(frame)); link?.add(to: .main, forMode: .common)
     }
     @objc private func frame() {
@@ -47,7 +49,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuI
 
     private func perform(_ a: ScaleView.Action) {
         switch a {
-        case .toggle: if view.asking == nil { run(!view.on) }
+        case .toggle: if view.asking == nil, view.book.isHidden { run(!view.on) }
         case .stop: run(false)
         case .zero: scale.rezero(); log.append("\(now),space,,,,\n")
         case .units: view.unit = view.unit == .g ? .oz : .g; store.set(view.unit.rawValue, forKey: "unit")
@@ -82,13 +84,15 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuI
     private func finishItem(_ message: String) {
         scale.nextItem(); view.asking = nil; window.makeFirstResponder(view); if resume { let foil = scale.foil; run(true); if foil { scale.foil = true } }; say(message)
     }
-    /// Works on every screen. Weighing pauses while the folder is in front, and goes on when the user comes back.
+    /// Works on every screen. Weighing pauses while the logbook is open, and goes on when it closes.
     private func openLogbook() {
+        guard view.book.isHidden else { closeLogbook(); return }
         if view.on { let foil = scale.foil; run(false); paused = foil }
-        try? FileManager.default.createDirectory(at: logbook.folder, withIntermediateDirectories: true); open(logbook.folder)
+        view.book.show(logbook.entries(), view.unit); view.animate(0); window.makeFirstResponder(view)
     }
-    func applicationDidBecomeActive(_ n: Notification) {
-        guard let foil = paused else { return }; paused = nil; run(true); if foil, view.on { scale.foil = true }
+    private func closeLogbook() {
+        view.book.isHidden = true; if view.asking != nil, view.card.naming { view.card.askName() } else { window.makeFirstResponder(view) }
+        if let foil = paused { paused = nil; run(true); if foil, view.on { scale.foil = true } }
     }
     private func finishCalibration(_ text: String?) {
         defer { view.entry = nil; calibrating = nil }
@@ -165,28 +169,55 @@ func shots(_ dir: String) {
     func pile(_ v: ScaleView) { weigh(v, 182); v.scale.tick(5); v.scale.tick(6); v.scale.reset(); v.on = false }
     shot("ask") { pile($0); $0.asking = 182; $0.card.ask() }
     shot("name-small", NSSize(width: 700, height: 580)) { pile($0); $0.asking = 182; $0.card.askName() }
+    func book(_ v: ScaleView, _ e: [(String, String, String, Int)]) { v.book.show(e.map { Logbook.Entry(file: URL(fileURLWithPath: "/" + $0.0), name: $0.0, g: $0.1, oz: $0.2, tries: $0.3, weighed: "28 December 2026 at 11:10 AM") }, .g) }
+    shot("logbook-small", NSSize(width: 700, height: 580)) { book($0, [("JBL Earbuds", "53 g", "1.87 oz", 4), ("A very long name that somebody typed for a thing in the house", "1204 g", "42.47 oz", 1), ("Phone", "171 g", "6.03 oz", 2)]) }
+    shot("logbook-empty") { book($0, []) }
     shot("calibrate") { weigh($0, 52); $0.entry = "50" }
 }
-/// --try-log <folder>: weighs a made-up item in the real window, then logs it with real key presses into that folder. Uses the trackpad only for a moment, to see that weighing goes on after the logbook.
+/// --try-log <folder>: weighs a made-up item in the real window, then logs it with real key presses into that folder. The window stays off the screen.
 extension Delegate {
+    /// Swipes a row with made-up trackpad events and clicks the red button. Takes a picture before the click.
+    private func trySwipe(_ dir: String, _ ok: (Bool, String) -> Void) -> Bool {
+        let book = view.book, w = window!; run(false); view.asking = nil; paused = nil; closeLogbook()
+        for (n, g) in [("Phone", 171.0), ("Mug", 342)] { _ = try? logbook.save(n, grams: g, tries: [g]); usleep(20_000) }
+        func pump(_ s: Double) { let end = Date(timeIntervalSinceNow: s); while let e = NSApp.nextEvent(matching: .any, until: end, inMode: .default, dequeue: true) { NSApp.sendEvent(e) } }
+        openLogbook(); pump(0.4); let names = book.entries.map(\.name); ok(names == ["Mug", "Phone", "Nut 2"], "Rows are newest first: \(names)")
+        let row = book.table.rect(ofRow: 1), at = book.table.convert(NSPoint(x: row.maxX - 40, y: row.midY), to: nil)
+        // An event made by hand belongs to no window. Field 51 and this private call tie it to one, field 137 says natural scrolling.
+        typealias Place = @convention(c) (CGEvent, CGPoint) -> Void; guard let place = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGEventSetWindowLocation") else { ok(false, "Making a swipe"); return false }
+        func finger(_ dx: Int32, _ phase: Int64) {
+            let c = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: dx, wheel3: 0)!; c.timestamp = clock_gettime_nsec_np(CLOCK_UPTIME_RAW); c.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1); c.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+            for (f, v) in [(51, w.windowNumber), (137, 1)] { c.setIntegerValueField(CGEventField(rawValue: UInt32(f))!, value: Int64(v)) }
+            unsafeBitCast(place, to: Place.self)(c, CGPoint(x: at.x, y: w.frame.height - at.y)); if let e = NSEvent(cgEvent: c) { NSApp.postEvent(e, atStart: false) }
+        }
+        for (i, (dx, phase)) in ([(-2, 1)] + Array(repeating: (-8, 2), count: 20) + [(0, 4)] as [(Int32, Int64)]).enumerated() { RunLoop.main.add(Timer(timeInterval: 0.02 * Double(i) + 0.01, repeats: false) { _ in finger(dx, phase) }, forMode: .common) }
+        pump(1.5); ok(book.table.rowActionsVisible, "Swiping a row left shows its button")
+        if let r = book.bitmapImageRepForCachingDisplay(in: book.bounds) { book.cacheDisplay(in: book.bounds, to: r); try? r.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir + "/swiped.png")) }
+        ok(book.entries.count == 3, "The swipe alone deletes nothing")
+        // Given straight to whatever sits under the pointer, because a window that is not in front gets no clicks.
+        let hit = book.hitTest(book.superview!.convert(at, from: nil)); func press(_ k: NSEvent.EventType) -> NSEvent { NSEvent.mouseEvent(with: k, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: k == .leftMouseDown ? 1 : 0)! }
+        print("     under the pointer:", sequence(first: hit, next: { $0?.superview }).prefix(5).map { $0.map { String(describing: type(of: $0)) } ?? "-" })
+        NSApp.postEvent(press(.leftMouseUp), atStart: false); hit?.mouseDown(with: press(.leftMouseDown))
+        pump(1); let left = logbook.entries().map(\.name); ok(left == ["Mug", "Nut 2"] && book.entries.map(\.name) == left, "Clicking Delete deletes that item only: \(left)"); return left.count == 2
+    }
     func tryLog(_ dir: String) -> Int32 {
         logbook = Logbook(folder: URL(fileURLWithPath: dir)); var bad: Int32 = 0; let w = window!, v = view!; var t = 0.0
         func ok(_ good: Bool, _ what: String) { print(good ? "ok  " : "FAIL", what); if !good { bad = 1 } }
         func key(_ s: String, _ code: UInt16 = 0, _ mods: NSEvent.ModifierFlags = []) { for kind in [NSEvent.EventType.keyDown, .keyUp] { NSApp.sendEvent(NSEvent.keyEvent(with: kind, location: .zero, modifierFlags: mods, timestamp: 0, windowNumber: w.windowNumber, context: nil, characters: s, charactersIgnoringModifiers: s, isARepeat: false, keyCode: code)!) }; RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05)) }
         func weigh(_ g: Double) { v.scale.reset(); for f in [0.3, 0.6, 1, 1, 1, 1, 1, 0.5] { t += 0.012; v.scale.feed(t, force: Force(grams: g * f, x: 0.5, y: 0.5)) }; t += 0.1; v.scale.tick(t) }
         func files() -> [String] { ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).sorted() }
-        var opened = 0; open = { _ in opened += 1 }; key("l"); ok(opened == 1, "L opens the logbook from the start screen")
+        key("l"); ok(!v.book.isHidden && v.book.entries.isEmpty, "L opens the logbook from the start screen"); key("n"); key(" "); ok(!v.on && v.asking == nil, "Other keys do nothing in it"); key("\u{1b}", 53); ok(v.book.isHidden, "Esc closes it")
         key("n"); ok(v.asking == nil, "N without a weighing asks nothing")
         weigh(100); weigh(110); key("n"); ok(v.asking == 105 && !v.card.isHidden && !v.card.naming, "N asks about the average: \(v.asking ?? 0) g")
-        key("l"); ok(opened == 2 && v.asking == 105 && !v.card.naming, "L opens it from the question, which stays")
+        key("l"); let there = !v.book.isHidden; key("l"); ok(there && v.book.isHidden && v.asking == 105 && !v.card.naming, "L opens and closes it over the question, which stays")
         key("\r", 36); ok(v.card.naming && files().isEmpty, "Return on Log asks for a name"); key("\r", 36); ok(v.card.naming && files().isEmpty, "An empty name is not saved")
-        key("l", 37, .command); ok(opened == 3 && v.card.naming, "Command-L opens it while naming")
-        for c in "Nut 2" { key(String(c)) }; key("\r", 36); ok(files() == ["Nut 2.txt"] && v.asking == nil && v.card.isHidden, "Typing a name and Return saves one file: \(files())"); ok(v.scale.tries.isEmpty, "The next item starts fresh")
+        for c in "Nut" { key(String(c)) }; key("l", 37, .command); ok(!v.book.isHidden && v.card.naming, "Command-L opens it while naming"); key("\u{1b}", 53)
+        for c in " 2" { key(String(c)) }; key("\r", 36); ok(files() == ["Nut 2.txt"] && v.asking == nil && v.card.isHidden, "Typing a name and Return saves one file: \(files())"); ok(v.scale.tries.isEmpty, "The next item starts fresh")
         weigh(50); key("n"); key("\r", 36); key("\u{1b}", 53); ok(!v.card.naming && v.asking != nil, "Esc goes back to the question"); key("\u{1b}", 53); ok(v.asking == nil && files().count == 1 && v.scale.tries.isEmpty, "Don't log saves nothing")
         weigh(60); weigh(90); key("\u{7f}", 51); ok(v.scale.tries.count == 1, "Delete drops the last try"); key("n"); (v.card.subviews.compactMap { $0 as? NSButton }.first { $0.title == "Log" })?.performClick(nil); ok(v.card.naming, "Clicking Log works too"); key("\u{1b}", 53); key("\u{1b}", 53)
-        weigh(70); v.on = true; key("l"); ok(opened == 4 && !v.on && v.scale.tries.count == 1, "L while weighing pauses it, frees the pointer and keeps the tries")
-        if NSApp.isActive { applicationDidBecomeActive(Notification(name: NSApplication.didBecomeActiveNotification)); ok(v.on && v.scale.tries.count == 1, "Coming back goes on weighing, with the same tries"); key("\u{1b}", 53); ok(!v.on, "Esc still stops") } else { print("skip Coming back: the window was not in front") }
-        return bad
+        weigh(70); v.on = true; key("l"); ok(!v.book.isHidden && !v.on && v.scale.tries.count == 1, "L while weighing pauses it, frees the pointer and keeps the tries")
+        ok(paused == false, "It remembers to go on when the logbook closes")       // weighing itself needs the window in front
+        return trySwipe(dir, ok) && bad == 0 ? 0 : 1
     }
 }
 /// --icon <folder.iconset>: the app icon in every size macOS asks for.
@@ -205,5 +236,5 @@ if args.count > 2, args[1] == "--listen" { exit(listen(Double(args[2]) ?? 10)) }
 if args.count > 2, args[1] == "--shots" { shots(args[2]); exit(0) }
 if args.count > 2, args[1] == "--icon" { icons(args[2]); exit(0) }
 let delegate = Delegate(); app.setActivationPolicy(.regular); app.delegate = delegate
-if args.count > 2, args[1] == "--try-log" { Timer.scheduledTimer(withTimeInterval: 0.7, repeats: false) { _ in exit(delegate.tryLog(args[2])) } }
+if args.count > 2, args[1] == "--try-log" { app.setActivationPolicy(.accessory); delegate.hidden = true; Timer.scheduledTimer(withTimeInterval: 0.7, repeats: false) { _ in exit(delegate.tryLog(args[2])) } }
 app.run()

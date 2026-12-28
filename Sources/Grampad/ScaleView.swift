@@ -9,17 +9,17 @@ final class ScaleView: NSView {
 
     /// The average waiting for "log" or "don't log", shown big while asking.
     var asking: Double? { didSet { card.isHidden = asking == nil; needsLayout = true } }
-    let card = LogCard()
+    let card = LogCard(), book = LogList()
     private var shown: Double { asking ?? scale.grams }
-    override func layout() { super.layout(); card.setFrameOrigin(NSPoint(x: (bounds.width - card.frame.width) / 2, y: 240 + (bounds.height - 280 - card.frame.height) / 2)) }
+    override func layout() { super.layout(); book.frame = bounds; card.setFrameOrigin(NSPoint(x: (bounds.width - card.frame.width) / 2, y: 240 + (bounds.height - 280 - card.frame.height) / 2)) }
 
-    override init(frame: NSRect) { super.init(frame: frame); card.isHidden = true; addSubview(card); setAccessibilityElement(true); setAccessibilityRole(.staticText); setAccessibilityLabel("Scale") }
+    override init(frame: NSRect) { super.init(frame: frame); card.isHidden = true; addSubview(card); addSubview(book); setAccessibilityElement(true); setAccessibilityRole(.staticText); setAccessibilityLabel("Scale") }
     required init?(coder: NSCoder) { fatalError() }
     override var acceptsFirstResponder: Bool { true }
     override var isFlipped: Bool { true }
 
     // An item's weight can click the trackpad and look like a gesture. The pointer is parked here, so all of it stops here.
-    override func mouseDown(with e: NSEvent) { if !on, asking == nil { act?(.toggle) } }
+    override func mouseDown(with e: NSEvent) { if !on, asking == nil, book.isHidden { act?(.toggle) } }
     override func rightMouseDown(with e: NSEvent) {}
     override func scrollWheel(with e: NSEvent) {}
     override func magnify(with e: NSEvent) {}
@@ -32,6 +32,7 @@ final class ScaleView: NSView {
     override func keyDown(with e: NSEvent) {
         guard !e.isARepeat || entry != nil else { return }
         let key = e.charactersIgnoringModifiers?.lowercased() ?? "", enter = e.keyCode == 36 || e.keyCode == 76
+        if !book.isHidden { if e.keyCode == 53 || key == "l" { act?(.logbook) }; return }
         if asking != nil { if enter { card.accept() } else if e.keyCode == 53 { card.decline() } else if key == "l" { act?(.logbook) }; return }
         if let text = entry {
             if e.keyCode == 53 { typed?(nil) } else if enter { typed?(text) } else if e.keyCode == 51 { entry = String(text.dropLast()) }
@@ -69,7 +70,7 @@ final class ScaleView: NSView {
         let calm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion; sheet.damping = calm ? 14 : 2.4; clock += seconds
         if !on, !calm, clock > nextDrop { nextDrop = clock + .random(in: 1.4...2.6); sheet.drop(.random(in: 20...102), .random(in: 15...59), .random(in: 160...300)) }
         sheet.advance(seconds, scale.things.map { Sheet.Load(x: $0.x * Sheet.width, y: $0.y * Sheet.height, radius: $0.finger ? 4 : 6, depth: Sheet.depth($0.pressure * scale.factor)) })
-        warmth += (max(0, shown) - warmth) * (1 - exp(-seconds * 5)); if asking != nil { let c = Tone.heat(warmth); card.tint = NSColor(srgbRed: CGFloat(c.r), green: CGFloat(c.g), blue: CGFloat(c.b), alpha: 1) }
+        warmth += (max(0, shown) - warmth) * (1 - exp(-seconds * 5)); if asking != nil || !book.isHidden { let c = Tone.heat(warmth), color = NSColor(srgbRed: CGFloat(c.r), green: CGFloat(c.g), blue: CGFloat(c.b), alpha: 1); card.tint = color; book.tint = color }
     }
 
     private func text(_ s: String, _ size: CGFloat, _ w: NSFont.Weight, _ alpha: CGFloat = 1, wide: Bool = false) -> NSAttributedString {
@@ -79,7 +80,7 @@ final class ScaleView: NSView {
     }
 
     override func draw(_ dirty: NSRect) {
-        guard let g = NSGraphicsContext.current?.cgContext else { return }
+        guard book.isHidden, let g = NSGraphicsContext.current?.cgContext else { return }
         let b = bounds, m: CGFloat = 36, side: CGFloat = 150, base = Tone.heat(warmth)
         g.setFillColor(base.cg); g.fill(b)
         let box = CGRect(x: 0, y: 240, width: b.width, height: b.height - 240 - 40)

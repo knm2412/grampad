@@ -26,6 +26,8 @@ One try can be off by a gram or two. Weigh the same item again as often as you l
 
 Press N when you are done with an item. Grampad asks whether to log it. If you do, give it a name, and it goes into the `Grampad Logbook` folder in your home folder as a small text file with the average, every try and the date.
 
+Press L to see the logbook. Swipe a row left with two fingers and click the red Delete button to delete it. With a mouse, right-click the row. Deleted items go to the Trash.
+
 **Without a finger:** just put the item down. From about 20 g its own weight wakes the trackpad. This is only a rough weight, because the trackpad catches it while your hand is still letting go.
 
 **With foil (experimental):** press F and lay a strip of kitchen foil from the metal beside the trackpad onto its edge. The idea is that the trackpad takes it for a very still finger and stays awake. If the screen says "Foil sensed", press Space to zero and use it like a kitchen scale.
@@ -38,7 +40,7 @@ Press N when you are done with an item. Grampad asks whether to log it. If you d
 | K | Calibrate |
 | N | Next item: log this one or not |
 | Delete | Drop the last try |
-| L | Open the logbook folder, on any screen (Command-L while typing a name). Weighing goes on when you come back |
+| L | Open or close the logbook, on any screen (Command-L while typing a name). Weighing goes on when you close it |
 | F | Foil mode on or off |
 | Esc | Stop, and free the pointer |
 
@@ -68,7 +70,7 @@ The framework reports pressure in two ways. Each touch has its own, and there is
 
 ```sh
 swift run -c release SelfTest              # checks
-swift run -c release Grampad --try-log /tmp/log   # logs a made-up item in the real window
+swift run -c release Grampad --try-log /tmp/log   # logs and deletes a made-up item, off the screen
 swift run -c release Grampad --listen 10   # prints what the trackpad reports for 10 seconds
 ```
 

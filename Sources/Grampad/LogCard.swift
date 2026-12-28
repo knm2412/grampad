@@ -24,7 +24,7 @@ final class LogCard: NSView, NSTextFieldDelegate {
         title(no, naming ? "Back" : "Don't log", .white); no.layer?.backgroundColor = NSColor(white: 1, alpha: 0.22).cgColor
     }
     func ask() { naming = false; arrange() }
-    func askName() { naming = true; arrange(); window?.makeFirstResponder(field) }
+    func askName() { naming = true; arrange(); window?.makeFirstResponder(field); field.currentEditor()?.selectedRange = NSRange(location: field.stringValue.utf16.count, length: 0) }
     func clear() { field.stringValue = "" }
     private func arrange() {
         field.isHidden = !naming; setFrameSize(NSSize(width: 400, height: naming ? 142 : 88)); field.frame = NSRect(x: 20, y: 23, width: 360, height: 32)
