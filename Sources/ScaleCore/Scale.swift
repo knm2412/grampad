@@ -31,10 +31,10 @@ public final class Scale {
     private var raws: [Double] = [], counted = false, placed = false, landing = false, again = false
     public var tries: [Double] { raws.map { $0 * factor } }
     public var average: Double? { raws.isEmpty ? nil : raws.reduce(0, +) / Double(raws.count) * factor }
-    public func nextItem() { raws = []; landing = false }
+    public func nextItem() { raws = []; landing = false; triedAt = -1 }
     /// Takes the last try out again. False if there is none.
-    public func dropTry() -> Bool { landing = false; return raws.popLast() != nil }
-    private func count(_ raw: Double) { if raw * factor >= Self.smallest { raws.append(raw); placed = true } else { placed = false } }       // an empty tap is not a try
+    public func dropTry() -> Bool { landing = false; triedAt = -1; return raws.popLast() != nil }
+    private func count(_ raw: Double) { if raw * factor >= Self.smallest { raws.append(raw); placed = true; triedAt = heard } else { placed = false } }       // an empty tap is not a try
     /// A strip of foil keeps the trackpad awake, so touches are not a hand.
     public var foil = false { didSet { reset() } }
     /// Multiplies the trackpad's numbers. 1 until the user calibrates.
@@ -43,7 +43,7 @@ public final class Scale {
 
     // When the trackpad falls asleep it calls whatever lies on it zero. Take that off, and the pad is really below zero but reports 0, so a finger seems
     // to weigh nothing and the next item reads too light. How far below cannot be known. A short lift with nothing on the pad puts it right.
-    private var downAt = 0.0, upAt = 0.0, most = 0.0, suspect = false, stuck = false, deaf = false, slept = false, zeroed = false
+    private var downAt = 0.0, upAt = 0.0, triedAt = -1.0, most = 0.0, suspect = false, stuck = false, deaf = false, slept = false, zeroed = false
     /// The pad is below zero, so this touch cannot weigh anything.
     public var belowZero: Bool { stuck && finger }
     /// The last try was made below zero, and was thrown away.
@@ -69,7 +69,8 @@ public final class Scale {
     /// Touches. They tell when a finger lifts, and give the weight on a Mac that never reports the whole pad's force.
     public func feed(_ t: Double, contacts on: [Contact]) {
         let had = finger; contacts = on; hear(t)
-        if finger, !had { if t - upAt >= 0.3 { stuck = false }; downAt = t; most = 0; missed = false } else if had, !finger { upAt = t }
+        if finger, !had, t - triedAt < 0.3, !raws.isEmpty { raws.removeLast(); last = raws.last.map { $0 * factor } }       // back this soon, it was only the finger tapping
+        if finger, !had { triedAt = -1; if t - upAt >= 0.3 { stuck = false }; downAt = t; most = 0; missed = false } else if had, !finger { upAt = t }
         if total { if finger, !had || rough { release() } else if had, !finger { lift = [force.grams] }; return }
         let sum = on.reduce(0) { $0 + $1.pressure }, w = max(sum, 0.001)
         force = Force(grams: sum, x: on.isEmpty ? 0.5 : on.reduce(0) { $0 + $1.x * $1.pressure } / w, y: on.isEmpty ? 0.5 : on.reduce(0) { $0 + $1.y * $1.pressure } / w); add(t)
@@ -83,12 +84,14 @@ public final class Scale {
 
     /// The finger just left. The first readings are the item alone. After them the trackpad fades the weight to nothing within half a second, so the rest is ignored.
     private func lock() {
-        let c = (lift ?? []).sorted(); lift = nil; guard !c.isEmpty else { return }
-        let g = (c[(c.count - 1) / 2] + c[c.count / 2]) / 2; suspect = g >= Self.smallest
+        let leaving = Self.leaving(Array((lift ?? []).dropFirst())), c = (lift ?? []).sorted(); lift = nil; guard !c.isEmpty else { return }
+        let g = leaving ? 0 : (c[(c.count - 1) / 2] + c[c.count / 2]) / 2; suspect = g >= Self.smallest
         if stuck, suspect, !zeroing { release(); force.grams = 0; missed = true; deaf = true; return }       // too light by an unknown amount
         held = g; force.grams = g; more = 0; rough = false; fading = true
         if zeroing { zero = g; zeroing = false; last = nil } else { keepLast(); count(g - zero) }
     }
+    /// After a quick tap the pad still feels the finger for a moment, and that drops steeply: 46, 24, 17. An item stays nearly level: 55, 52, 52.
+    private static func leaving(_ after: [Double]) -> Bool { guard after.count > 1, let a = after.first, let b = after.last else { return false }; return a - b > max(4, a * (after.count > 2 ? 0.22 : 0.15)) }
     private func keepLast() { if grams >= Self.smallest { last = grams } }
     /// Weight with nothing touching: an item landing without a finger. Follows it up and stays at the top. The middle of a few readings, so one knock does not count.
     private func land(_ f: Force) {
@@ -140,7 +143,8 @@ public final class Scale {
     /// What to draw: a ring for each finger, and one ball for everything else, placed so the balance point comes out right.
     public var things: [Contact] {
         let hands = foil ? [] : contacts.filter(\.finger), objects = contacts.filter { !$0.finger && $0.pressure >= Self.smallest }; if !total { return contacts }
-        let rest = force.grams - hands.reduce(0) { $0 + $1.pressure }; guard rest >= Self.smallest, hands.isEmpty || !objects.isEmpty || rest > 12 else { return hands }
+        if lift != nil { return hands }       // the force is still the finger's, until the weight is known
+        let rest = force.grams - hands.reduce(0) { $0 + $1.pressure }; guard rest >= Self.smallest, hands.isEmpty || rest > max(25, force.grams * 0.15) else { return hands }       // beside a finger the two sources differ by a few percent
         func place(_ all: Double, _ part: (Contact) -> Double) -> Double { min(0.95, max(0.05, (force.grams * all - hands.reduce(0) { $0 + $1.pressure * part($1) }) / rest)) }
         return hands + [Contact(id: -1, x: objects.first?.x ?? place(force.x, \.x), y: objects.first?.y ?? place(force.y, \.y), pressure: rest, finger: false)]
     }
@@ -149,6 +153,16 @@ public final class Scale {
     public var calibrationReading: Double? { steady && !rough && net >= 20 ? net : nil }
     /// False if the answer is too far off to be a real correction, such as a typing slip.
     public func calibrate(raw: Double, real: Double) -> Bool { let f = real / raw; guard f.isFinite, f >= 0.5, f <= 2 else { return false }; factor = f; return true }
+}
+
+/// Holds a ball back until it has been there for a moment. A finger landing presses before the trackpad knows it is a finger.
+public struct Patience {
+    private var age = 0.0
+    public init() {}
+    public mutating func pass(_ things: [Contact], _ seconds: Double) -> [Contact] {
+        guard things.contains(where: { !$0.finger }) else { age = 0; return things }
+        age += seconds; return age >= 0.25 ? things : things.filter(\.finger)
+    }
 }
 
 public enum Unit: String {
