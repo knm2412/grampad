@@ -1,7 +1,17 @@
 import AppKit
 import ScaleCore
 
+/// Holds the picture of the cloth. As the contents of a layer it goes to the screen without being drawn a second time.
+private final class ClothView: NSView {
+    var picture: (() -> CGImage?)?
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() { layer?.contentsGravity = .resize; layer?.contents = picture?() }
+    override func hitTest(_ p: NSPoint) -> NSView? { nil }       // clicks belong to the scale behind it
+}
+
 final class ScaleView: NSView {
+    private let cloth = ClothView()
+    override var needsDisplay: Bool { didSet { if needsDisplay { cloth.isHidden = covered; cloth.needsDisplay = true } } }
     enum Action { case toggle, stop, zero, units, calibrate, foil, next, drop, logbook, help, uncalibrate }
     let scale = Scale()
     var on = false, unit = Unit.g, entry: String?, note: String?
@@ -12,9 +22,14 @@ final class ScaleView: NSView {
     let card = LogCard(), book = LogList(), guide = Guide()
     private var covered: Bool { !book.isHidden || !guide.isHidden }
     private var shown: Double { asking ?? scale.grams }
-    override func layout() { super.layout(); book.frame = bounds; guide.frame = bounds; card.setFrameOrigin(NSPoint(x: (bounds.width - card.frame.width) / 2, y: 240 + (bounds.height - 280 - card.frame.height) / 2)) }
+    override func layout() { super.layout(); cloth.frame = NSRect(x: 0, y: 240, width: bounds.width, height: max(0, bounds.height - 280)); book.frame = bounds; guide.frame = bounds; card.setFrameOrigin(NSPoint(x: (bounds.width - card.frame.width) / 2, y: 240 + (bounds.height - 280 - card.frame.height) / 2)) }
 
-    override init(frame: NSRect) { super.init(frame: frame); card.isHidden = true; addSubview(card); addSubview(book); addSubview(guide); setAccessibilityElement(true); setAccessibilityRole(.staticText); setAccessibilityLabel("Scale") }
+    override init(frame: NSRect) { super.init(frame: frame); cloth.wantsLayer = true; addSubview(cloth); card.isHidden = true; addSubview(card);
+        cloth.picture = { [weak self] in
+            guard let self, !self.covered else { return nil }
+            return self.picture?.image(self.sheet, self.scale.things, self.cloth.bounds.size, Tone.heat(self.warmth), scale: self.window?.backingScaleFactor ?? 2, time: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : self.clock)
+        }
+         addSubview(book); addSubview(guide); setAccessibilityElement(true); setAccessibilityRole(.staticText); setAccessibilityLabel("Scale") }
     required init?(coder: NSCoder) { fatalError() }
     override var acceptsFirstResponder: Bool { true }
     override var isFlipped: Bool { true }
@@ -71,7 +86,7 @@ final class ScaleView: NSView {
     let sheet = Sheet(), picture = SheetPicture(); private var warmth = 0.0, nextDrop = 0.6, clock = 0.0
     /// Moves the picture on. Called once per drawn frame.
     func animate(_ seconds: Double) {
-        let calm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion; sheet.damping = calm ? 14 : 2.4; clock += seconds
+        let calm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion; sheet.damping = calm ? 14 : 3.2; clock += seconds
         if !on, !calm, clock > nextDrop { nextDrop = clock + .random(in: 1.4...2.6); sheet.drop(.random(in: 20...102), .random(in: 15...59), .random(in: 160...300)) }
         sheet.advance(seconds, scale.things.map { Sheet.Load(x: $0.x * Sheet.width, y: $0.y * Sheet.height, radius: $0.finger ? 4 : 6, depth: Sheet.depth($0.pressure * scale.factor)) })
         warmth += (max(0, shown) - warmth) * (1 - exp(-seconds * 5)); if asking != nil || covered { let c = Tone.heat(warmth), color = NSColor(srgbRed: CGFloat(c.r), green: CGFloat(c.g), blue: CGFloat(c.b), alpha: 1); card.tint = color; book.tint = color; guide.tint = color }
@@ -87,8 +102,6 @@ final class ScaleView: NSView {
         guard !covered, let g = NSGraphicsContext.current?.cgContext else { return }
         let b = bounds, m: CGFloat = 36, base = Tone.heat(warmth)
         g.setFillColor(base.cg); g.fill(b)
-        let box = CGRect(x: 0, y: 240, width: b.width, height: b.height - 240 - 40)
-        if let image = picture?.image(sheet, scale.things, box.size, base, scale: window?.backingScaleFactor ?? 2) { g.saveGState(); g.translateBy(x: 0, y: box.maxY); g.scaleBy(x: 1, y: -1); g.draw(image, in: CGRect(origin: .zero, size: box.size)); g.restoreGState() }
 
         // Reading, as large as fits
         text(headline, 20, .semibold).draw(at: NSPoint(x: m, y: 46))
@@ -126,5 +139,5 @@ func drawIcon(_ g: CGContext, _ side: CGFloat, _ picture: SheetPicture) {
     for _ in 0..<240 { sheet.advance(1 / 60, [Sheet.Load(x: Sheet.width / 2, y: Sheet.height / 2, radius: 8, depth: 17)]) }
     g.addPath(CGPath(roundedRect: box, cornerWidth: side * 0.18, cornerHeight: side * 0.18, transform: nil)); g.clip(); g.setFillColor(base.cg); g.fill(box)
     let area = box.insetBy(dx: -side * 0.6, dy: -side * 0.16)
-    if let image = picture.image(sheet, [Contact(id: 1, x: 0.5, y: 0.5, pressure: 4000, finger: false)], area.size, base, scale: 1, line: max(0.6, Float(side) / 220)) { g.draw(image, in: area) }
+    if let image = picture.image(sheet, [Contact(id: 1, x: 0.5, y: 0.5, pressure: 4000, finger: false)], area.size, base, scale: 1) { g.draw(image, in: area) }
 }

@@ -154,7 +154,7 @@ func shots(_ dir: String) {
     try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
     func shot(_ name: String, _ size: NSSize = NSSize(width: 860, height: 660), _ set: (ScaleView) -> Void) {
         let v = ScaleView(frame: NSRect(origin: .zero, size: size)); set(v); v.layoutSubtreeIfNeeded(); for _ in 0..<60 { v.animate(0) }; let r = v.bitmapImageRepForCachingDisplay(in: v.bounds)!, start = Date()
-        for _ in 0..<10 { v.cacheDisplay(in: v.bounds, to: r) }; print(name, String(format: "%.1f ms a frame", Date().timeIntervalSince(start) * 100))
+        for _ in 0..<10 { v.needsDisplay = true; v.cacheDisplay(in: v.bounds, to: r) }; print(name, String(format: "%.1f ms a frame", Date().timeIntervalSince(start) * 100))
         try? r.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
     }
     func weigh(_ v: ScaleView, _ item: Double, _ seconds: Double = 2.6, finger: Bool = false) {
@@ -223,6 +223,7 @@ extension Delegate {
         func weigh(_ g: Double) { v.scale.reset(); for f in [0.3, 0.6, 1, 1, 1, 1, 1, 0.5] { t += 0.012; v.scale.feed(t, force: Force(grams: g * f, x: 0.5, y: 0.5)) }; t += 0.1; v.scale.tick(t) }
         func files() -> [String] { ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).sorted() }
         key("l"); ok(!v.book.isHidden && v.book.entries.isEmpty, "L opens the logbook from the start screen"); key("n"); key(" "); ok(!v.on && v.asking == nil, "Other keys do nothing in it"); key("\u{1b}", 53); ok(v.book.isHidden, "Esc closes it")
+        ok(v.picture?.image(v.sheet, [], CGSize(width: 400, height: 200), .white, scale: 1) != nil, "The sheet draws")
         key("h"); let shown = !v.guide.isHidden; key("n"); key("h"); ok(shown && v.guide.isHidden && !v.on, "H opens and closes the guide"); key("h"); key("l"); key(" "); ok(v.guide.isHidden && v.book.isHidden && !v.on, "Space closes it without starting")
         key("n"); ok(v.asking == nil, "N without a weighing asks nothing")
         weigh(100); weigh(110); key("n"); ok(v.asking == 105 && !v.card.isHidden && !v.card.naming, "N asks about the average: \(v.asking ?? 0) g")

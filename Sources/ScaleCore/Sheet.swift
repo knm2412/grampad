@@ -10,6 +10,7 @@ public final class Sheet {
     public private(set) var sag = [Double](repeating: 0, count: columns * rows)
     private var velocity = [Double](repeating: 0, count: columns * rows), owed = 0.0
     public var damping = 2.4
+    private let smooth = 60.0 / (cell * cell)       // cloth does not like short, sharp waves, so they die first
     public init() {}
 
     /// Light things still have to show, so depth grows slower than weight.
@@ -20,7 +21,7 @@ public final class Sheet {
         while owed >= h {
             owed -= h
             for j in 1..<Self.rows - 1 { for i in 1..<n - 1 { let k = j * n + i
-                velocity[k] += h * (c * (sag[k - 1] + sag[k + 1] + sag[k - n] + sag[k + n] - 4 * sag[k]) - damping * velocity[k])
+                velocity[k] += h * (c * (sag[k - 1] + sag[k + 1] + sag[k - n] + sag[k + n] - 4 * sag[k]) - damping * velocity[k] + smooth * (velocity[k - 1] + velocity[k + 1] + velocity[k - n] + velocity[k + n] - 4 * velocity[k]))
             } }
             for l in loads { each(within: l.radius, of: l.x, l.y) { k, _ in velocity[k] += h * (9000 * (l.depth - sag[k]) - 90 * velocity[k]) } }
             for k in sag.indices { sag[k] += h * velocity[k] }

@@ -2,9 +2,9 @@
 
 Weighs small things on a MacBook trackpad.
 
-![A ball sinking into a purple sheet, reading 182 g, with an average of three tries](docs/steady.png)
+![A ball sinking into purple silk, reading 182 g, with an average of three tries](docs/steady.png)
 
-The sheet is your trackpad. It sags under whatever you put on it, and the window heats up from blue to red as the weight grows.
+The silk is your trackpad. It sags and folds under whatever you put on it, and the window heats up from blue to red as the weight grows.
 
 *Pictures made with simulated weights.*
 
@@ -77,7 +77,7 @@ Swift, AppKit and Metal. The weight comes from MultitouchSupport, a private macO
 
 The framework reports pressure in two ways. Each touch has its own, and there is also the force on the whole pad with its balance point. Without a touch, the trackpad fades any weight to zero within about a second and goes to sleep. When a finger lifts, the first few readings are the item alone, and Grampad locks the weight on those. When an item lands without a finger, Grampad keeps the top of the readings.
 
-- `Sources/ScaleCore`: averaging, steadiness, zeroing, calibration, and the physics of the sheet. No trackpad code, so it can be tested alone.
+- `Sources/ScaleCore`: averaging, steadiness, zeroing, calibration, and the physics of the silk. No trackpad code, so it can be tested alone.
 - `Sources/Grampad`: the app, the drawing and the trackpad reader.
 - `Sources/SelfTest`: checks that use simulated weights.
 
