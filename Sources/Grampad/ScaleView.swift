@@ -2,18 +2,24 @@ import AppKit
 import ScaleCore
 
 final class ScaleView: NSView {
-    enum Action { case toggle, stop, zero, save, units, calibrate, foil, fresh, uncalibrate, clear }
+    enum Action { case toggle, stop, zero, save, units, calibrate, foil, next, drop, logbook, uncalibrate, clear }
     let scale = Scale()
     var on = false, unit = Unit.g, saved: [Double] = [], entry: String?, note: String?
     var act: ((Action) -> Void)?, typed: ((String?) -> Void)?       // typed(nil) cancels
 
-    override init(frame: NSRect) { super.init(frame: frame); setAccessibilityElement(true); setAccessibilityRole(.staticText); setAccessibilityLabel("Scale") }
+    /// The average waiting for "log" or "don't log", shown big while asking.
+    var asking: Double? { didSet { card.isHidden = asking == nil; needsLayout = true } }
+    let card = LogCard()
+    private var shown: Double { asking ?? scale.grams }
+    override func layout() { super.layout(); card.setFrameOrigin(NSPoint(x: (bounds.width - card.frame.width) / 2, y: 240 + (bounds.height - 280 - card.frame.height) / 2)) }
+
+    override init(frame: NSRect) { super.init(frame: frame); card.isHidden = true; addSubview(card); setAccessibilityElement(true); setAccessibilityRole(.staticText); setAccessibilityLabel("Scale") }
     required init?(coder: NSCoder) { fatalError() }
     override var acceptsFirstResponder: Bool { true }
     override var isFlipped: Bool { true }
 
     // An item's weight can click the trackpad and look like a gesture. The pointer is parked here, so all of it stops here.
-    override func mouseDown(with e: NSEvent) { if !on { act?(.toggle) } }
+    override func mouseDown(with e: NSEvent) { if !on, asking == nil { act?(.toggle) } }
     override func rightMouseDown(with e: NSEvent) {}
     override func scrollWheel(with e: NSEvent) {}
     override func magnify(with e: NSEvent) {}
@@ -26,18 +32,20 @@ final class ScaleView: NSView {
     override func keyDown(with e: NSEvent) {
         guard !e.isARepeat || entry != nil else { return }
         let key = e.charactersIgnoringModifiers?.lowercased() ?? "", enter = e.keyCode == 36 || e.keyCode == 76
+        if asking != nil { if enter { card.accept() } else if e.keyCode == 53 { card.decline() }; return }
         if let text = entry {
             if e.keyCode == 53 { typed?(nil) } else if enter { typed?(text) } else if e.keyCode == 51 { entry = String(text.dropLast()) }
             else if key.count == 1, "0123456789.".contains(key), text.count < 7, key != "." || !text.contains(".") { entry = text + key }
             return
         }
-        if e.keyCode == 53 { act?(.stop) } else if enter { act?(.save) }
-        else { switch key { case " ": act?(on ? .zero : .toggle); case "u": act?(.units); case "k": act?(.calibrate); case "f": act?(.foil); case "n": act?(.fresh); default: super.keyDown(with: e) } }
+        if e.keyCode == 53 { act?(.stop) } else if enter { act?(.save) } else if e.keyCode == 51 { act?(.drop) }
+        else { switch key { case " ": act?(on ? .zero : .toggle); case "u": act?(.units); case "k": act?(.calibrate); case "f": act?(.foil); case "n": act?(.next); case "l": act?(.logbook); default: super.keyDown(with: e) } }
     }
 
     var headline: String {
         if entry != nil { return "What does it really weigh?" }
         if let note { return note }
+        if asking != nil { return card.naming ? "What should it be named?" : "Log this?" }
         guard on else { return "Press Space or click to start" }
         if scale.zeroing { return scale.finger ? "Lift your finger to zero" : "Zeroing" }
         if scale.grams > Scale.heavy { return "Too heavy. Take it off the trackpad" }
@@ -46,12 +54,12 @@ final class ScaleView: NSView {
         if scale.steady { return scale.grams < 0 ? "Below zero. Press Space to zero again" : scale.rough ? "Rough weight. Hold a finger for a closer one" : scale.locked ? "Weighed" : "Steady" }
         return "Settling"
     }
-    /// Shown under every finished weighing.
+    /// Shown from the first weighing of an item until the next item.
     private var averageLine: String {
-        guard let a = scale.average else { return "" }
-        return "Average \(unit.text(a.grams)) \(unit.rawValue)  (\(a.tries) \(a.tries == 1 ? "try" : "tries"))"
+        guard let a = scale.average, case let n = scale.tries.count else { return "" }
+        return "Average \(unit.text(a)) \(unit.rawValue)  (\(n) \(n == 1 ? "try" : "tries"))"
     }
-    override func accessibilityValue() -> Any? { "\(headline). \(unit.text(scale.grams)) \(unit == .g ? "grams" : "ounces"). \(averageLine)" }
+    override func accessibilityValue() -> Any? { "\(headline). \(unit.text(shown)) \(unit == .g ? "grams" : "ounces"). \(averageLine)" }
 
     // MARK: Picture
 
@@ -61,7 +69,7 @@ final class ScaleView: NSView {
         let calm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion; sheet.damping = calm ? 14 : 2.4; clock += seconds
         if !on, !calm, clock > nextDrop { nextDrop = clock + .random(in: 1.4...2.6); sheet.drop(.random(in: 20...102), .random(in: 15...59), .random(in: 160...300)) }
         sheet.advance(seconds, scale.things.map { Sheet.Load(x: $0.x * Sheet.width, y: $0.y * Sheet.height, radius: $0.finger ? 4 : 6, depth: Sheet.depth($0.pressure * scale.factor)) })
-        warmth += (max(0, scale.grams) - warmth) * (1 - exp(-seconds * 5))
+        warmth += (max(0, shown) - warmth) * (1 - exp(-seconds * 5)); if asking != nil { let c = Tone.heat(warmth); card.tint = NSColor(srgbRed: CGFloat(c.r), green: CGFloat(c.g), blue: CGFloat(c.b), alpha: 1) }
     }
 
     private func text(_ s: String, _ size: CGFloat, _ w: NSFont.Weight, _ alpha: CGFloat = 1, wide: Bool = false) -> NSAttributedString {
@@ -79,7 +87,7 @@ final class ScaleView: NSView {
 
         // Reading, as large as fits beside the saved list
         text(headline, 20, .semibold).draw(at: NSPoint(x: m, y: 46))
-        let digits = entry.map { $0.isEmpty ? "0" : $0 } ?? unit.text(scale.grams), mark = text(entry != nil ? "g" : unit.rawValue, 40, .bold), room = b.width - m * 2 - side - 30 - mark.size().width - 10
+        let digits = entry.map { $0.isEmpty ? "0" : $0 } ?? unit.text(shown), mark = text(entry != nil ? "g" : unit.rawValue, 40, .bold), room = b.width - m * 2 - side - 30 - mark.size().width - 10
         let faint = entry?.isEmpty == true || entry == nil && scale.finger       // a finger's push is still in it
         var number = text(digits, 150, .heavy, faint ? 0.5 : 1, wide: true); if number.size().width > room { number = text(digits, 150 * room / number.size().width, .heavy, faint ? 0.5 : 1, wide: true) }
         let size = number.size(), foot: CGFloat = 212, font = number.attribute(.font, at: 0, effectiveRange: nil) as! NSFont, small = mark.attribute(.font, at: 0, effectiveRange: nil) as! NSFont
@@ -88,8 +96,8 @@ final class ScaleView: NSView {
         // Settling bar, then how much the reading wobbles
         let good = scale.steady && !scale.finger && scale.grams >= Scale.smallest, p = scale.progress
         if entry != nil { text("Type grams, then Return. Esc cancels", 15, .medium).draw(at: NSPoint(x: m, y: 228)) }
+        else if scale.average != nil { text(averageLine + (asking == nil && on ? "    Delete drops the last" : ""), 17, .semibold).draw(at: NSPoint(x: m, y: 228)) }
         else if on, scale.empty, !scale.zeroing, let last = scale.last { text("Last: \(unit.text(last)) \(unit.rawValue). Return saves it", 15, .medium).draw(at: NSPoint(x: m, y: 228)) }
-        else if on, scale.locked, !scale.empty { text(averageLine, 17, .semibold).draw(at: NSPoint(x: m, y: 228)) }
         else if on, p > 0, !scale.finger {
             g.setFillColor(CGColor(gray: 1, alpha: 0.3)); g.addPath(CGPath(roundedRect: CGRect(x: m, y: 235, width: 200, height: 6), cornerWidth: 3, cornerHeight: 3, transform: nil)); g.fillPath()
             g.setFillColor(Tone.white.cg); g.addPath(CGPath(roundedRect: CGRect(x: m, y: 235, width: max(6, 200 * p), height: 6), cornerWidth: 3, cornerHeight: 3, transform: nil)); g.fillPath()
@@ -97,13 +105,13 @@ final class ScaleView: NSView {
         }
 
         // Saved readings, newest first
-        let x = b.width - m - side; text("Saved", 15, .semibold).draw(at: NSPoint(x: x, y: 50))
-        if saved.isEmpty { text("Press Return to save", 14, .regular, 0.9).draw(at: NSPoint(x: x, y: 76)) }
+        let x = b.width - m - side; if asking == nil || !saved.isEmpty { text("Saved", 15, .semibold).draw(at: NSPoint(x: x, y: 50)) }
+        if saved.isEmpty, asking == nil { text("Press Return to save", 14, .regular, 0.9).draw(at: NSPoint(x: x, y: 76)) }
         for (row, i) in saved.indices.reversed().prefix(6).enumerated() {
             let y = 78 + CGFloat(row) * 27; text("\(i + 1)", 14, .regular, 0.9).draw(at: NSPoint(x: x, y: y + 2)); let v = text("\(unit.text(saved[i])) \(unit.rawValue)", 18, .bold); v.draw(at: NSPoint(x: x + side - v.size().width, y: y))
         }
-        if entry == nil {
-            var at = m; for (key, what) in on ? [("Space", "zero"), ("Return", "save"), ("U", "g or oz"), ("N", "new"), ("K", "calibrate"), ("F", scale.foil ? "foil off" : "foil on"), ("Esc", "stop")] : [("Space", "start"), ("U", "g or oz")] {
+        if entry == nil, asking == nil {
+            var at = m; for (key, what) in on ? [("Space", "zero"), ("Return", "save"), ("U", "g or oz"), ("N", "next"), ("K", "calibrate"), ("F", scale.foil ? "foil off" : "foil on"), ("Esc", "stop")] : [("Space", "start"), ("U", "g or oz"), ("N", "next"), ("L", "open logbook")] {
                 let k = text(key, 14, .bold), d = text(what, 14, .regular, 0.92); k.draw(at: NSPoint(x: at, y: b.height - 38)); d.draw(at: NSPoint(x: at + k.size().width + 6, y: b.height - 38)); at += k.size().width + d.size().width + 30
             }
         }

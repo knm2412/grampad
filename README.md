@@ -22,7 +22,9 @@ open build/Grampad.app
 3. Put the item on beside your finger.
 4. Lift your finger. The weight is taken just after it leaves, so it does not matter how still you held it. Return saves the reading.
 
-One try can be off by a gram or two. Weigh the same item again and the average of all its tries shows under the number. For something new that weighs about the same, press N first.
+One try can be off by a gram or two. Weigh the same item again as often as you like: the average of all its tries shows under the number. Delete drops the last try if it slipped.
+
+Press N when you are done with an item. Grampad asks whether to log it. If you do, give it a name, and it goes into the `Grampad Logbook` folder in your home folder as a small text file with the average, every try and the date.
 
 **Without a finger:** just put the item down. From about 20 g its own weight wakes the trackpad. This is only a rough weight, because the trackpad catches it while your hand is still letting go.
 
@@ -34,7 +36,9 @@ One try can be off by a gram or two. Weigh the same item again and the average o
 | Return | Save the reading |
 | U | Grams or ounces |
 | K | Calibrate |
-| N | New item, start the average over |
+| N | Next item: log this one or not |
+| Delete | Drop the last try |
+| L | Open the logbook folder |
 | F | Foil mode on or off |
 | Esc | Stop, and free the pointer |
 
@@ -64,6 +68,7 @@ The framework reports pressure in two ways. Each touch has its own, and there is
 
 ```sh
 swift run -c release SelfTest              # checks
+swift run -c release Grampad --try-log /tmp/log   # logs a made-up item in the real window
 swift run -c release Grampad --listen 10   # prints what the trackpad reports for 10 seconds
 ```
 
