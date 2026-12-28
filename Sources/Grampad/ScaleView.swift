@@ -2,7 +2,7 @@ import AppKit
 import ScaleCore
 
 final class ScaleView: NSView {
-    enum Action { case toggle, stop, zero, save, units, calibrate, foil, uncalibrate, clear }
+    enum Action { case toggle, stop, zero, save, units, calibrate, foil, fresh, uncalibrate, clear }
     let scale = Scale()
     var on = false, unit = Unit.g, saved: [Double] = [], entry: String?, note: String?
     var act: ((Action) -> Void)?, typed: ((String?) -> Void)?       // typed(nil) cancels
@@ -32,7 +32,7 @@ final class ScaleView: NSView {
             return
         }
         if e.keyCode == 53 { act?(.stop) } else if enter { act?(.save) }
-        else { switch key { case " ": act?(on ? .zero : .toggle); case "u": act?(.units); case "k": act?(.calibrate); case "f": act?(.foil); default: super.keyDown(with: e) } }
+        else { switch key { case " ": act?(on ? .zero : .toggle); case "u": act?(.units); case "k": act?(.calibrate); case "f": act?(.foil); case "n": act?(.fresh); default: super.keyDown(with: e) } }
     }
 
     var headline: String {
@@ -84,7 +84,7 @@ final class ScaleView: NSView {
         let good = scale.steady && !scale.finger && scale.grams >= Scale.smallest, p = scale.progress
         if entry != nil { text("Type grams, then Return. Esc cancels", 15, .medium).draw(at: NSPoint(x: m, y: 228)) }
         else if on, scale.empty, !scale.zeroing, let last = scale.last { text("Last: \(unit.text(last)) \(unit.rawValue). Return saves it", 15, .medium).draw(at: NSPoint(x: m, y: 228)) }
-        else if on, scale.locked, !scale.empty { text("Return saves it", 15, .medium).draw(at: NSPoint(x: m, y: 228)) }
+        else if on, scale.locked, !scale.empty { text(scale.rough ? "Return saves it" : scale.tries.count > 1 ? "Average of \(scale.tries.count) tries. N for a new item" : "Weigh it again for a better average", 15, .medium).draw(at: NSPoint(x: m, y: 228)) }
         else if on, p > 0, !scale.finger {
             g.setFillColor(CGColor(gray: 1, alpha: 0.3)); g.addPath(CGPath(roundedRect: CGRect(x: m, y: 235, width: 200, height: 6), cornerWidth: 3, cornerHeight: 3, transform: nil)); g.fillPath()
             g.setFillColor(Tone.white.cg); g.addPath(CGPath(roundedRect: CGRect(x: m, y: 235, width: max(6, 200 * p), height: 6), cornerWidth: 3, cornerHeight: 3, transform: nil)); g.fillPath()

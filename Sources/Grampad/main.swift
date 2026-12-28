@@ -49,11 +49,12 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuI
         case .units: view.unit = view.unit == .g ? .oz : .g; store.set(view.unit.rawValue, forKey: "unit")
         case .save:
             guard let g = scale.steady && scale.grams >= Scale.smallest ? scale.grams : scale.last else { say("Nothing to save yet. Wait for a steady reading"); return }
-            view.saved.append(g); store.set(view.saved, forKey: "saved"); say("Saved \(view.unit.text(g)) \(view.unit.rawValue)")
+            view.saved.append(g); store.set(view.saved, forKey: "saved"); scale.newItem(); say("Saved \(view.unit.text(g)) \(view.unit.rawValue)")
         case .calibrate:
             guard view.on, let raw = scale.calibrationReading else { say("First weigh something known, 20 g or more"); return }
             calibrating = raw; view.entry = ""
-        case .foil: guard view.on else { return }; scale.foil.toggle(); say(scale.foil ? "Foil mode. Lay the strip, then press Space" : "Foil mode off")
+        case .fresh: scale.newItem(); log.append("\(now),new item,,,,\n")
+        case .foil: guard view.on else { return }; scale.foil.toggle(); log.append("\(now),foil \(scale.foil),,,,\n"); say(scale.foil ? "Foil mode. Lay the strip, then press Space" : "Foil mode off")
         case .uncalibrate: scale.factor = 1; store.removeObject(forKey: "factor"); scale.reset(); say("Calibration removed")
         case .clear: view.saved = []; store.removeObject(forKey: "saved")
         }

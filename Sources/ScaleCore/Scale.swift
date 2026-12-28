@@ -27,6 +27,8 @@ public final class Scale {
     public private(set) var zeroing = false
     /// Weighed as it landed, without a finger. Only roughly right.
     public private(set) var rough = false
+    /// Weighings of the same item, without zero or calibration. One try can be off by a gram or two, so the average is shown.
+    public private(set) var tries: [Double] = []
     /// A strip of foil keeps the trackpad awake, so touches are not a hand.
     public var foil = false { didSet { reset() } }
     /// Multiplies the trackpad's numbers. 1 until the user calibrates.
@@ -59,9 +61,17 @@ public final class Scale {
     /// The finger just left. The first readings are the item alone. After them the trackpad fades the weight to nothing within half a second, so the rest is ignored.
     private func lock() {
         let c = (lift ?? []).sorted(); lift = nil; guard !c.isEmpty else { return }
-        let g = (c[(c.count - 1) / 2] + c[c.count / 2]) / 2; held = g; force.grams = g; more = 0; rough = false; fading = true
-        if zeroing { zero = g; zeroing = false; last = nil } else { keepLast() }
+        var g = (c[(c.count - 1) / 2] + c[c.count / 2]) / 2
+        if !zeroing, (g - zero) * factor >= Self.smallest {       // an empty tap between tries does not end them
+            let same = tries.isEmpty ? false : abs(g - average) <= max(4, (average - zero) * 0.08)
+            tries = same ? tries + [g] : [g]; g = average
+        }
+        held = g; force.grams = g; more = 0; rough = false; fading = true
+        if zeroing { zero = g; zeroing = false; last = nil; tries = [] } else { keepLast() }
     }
+    private var average: Double { tries.reduce(0, +) / Double(max(1, tries.count)) }
+    /// The next weighing is something else, even if it weighs about the same.
+    public func newItem() { tries = []; if held != nil { held = zero; force.grams = zero; rough = false; burst = [] } }
     private func keepLast() { if grams >= Self.smallest { last = grams } }
     /// Weight with nothing touching: an item landing without a finger. Follows it up and stays at the top. The middle of a few readings, so one knock does not count.
     private func land(_ f: Force) {
@@ -84,8 +94,8 @@ public final class Scale {
         if zeroing { zero = mean(from: calmFrom); zeroing = false; last = nil } else if grams >= Self.smallest { last = grams }
     }
     /// Take off everything on the trackpad now, such as a bowl.
-    public func rezero() { if let held { zero = held; last = nil } else { zeroing = true; calmFrom = now } }
-    public func reset() { samples = []; contacts = []; zero = 0; zeroing = false; last = nil; total = false; release(); force = Force(grams: 0, x: 0.5, y: 0.5) }
+    public func rezero() { tries = []; if let held { zero = held; last = nil } else { zeroing = true; calmFrom = now } }
+    public func reset() { samples = []; contacts = []; zero = 0; zeroing = false; last = nil; tries = []; total = false; release(); force = Force(grams: 0, x: 0.5, y: 0.5) }
 
     private func mean(from: Double) -> Double { let s = samples.filter { $0.t >= from }; return s.isEmpty ? samples.last?.raw ?? 0 : s.reduce(0) { $0 + $1.raw } / Double(s.count) }
     private var isCalm: Bool { now - calmFrom >= Self.settle }

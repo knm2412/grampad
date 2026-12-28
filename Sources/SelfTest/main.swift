@@ -38,6 +38,8 @@ do { let b = Bench(); wake(b, item: 142); ok(b.s.locked && near(b.s.last, 142, 5
     b.s.rezero(); ok(b.s.empty && !b.s.zeroing, "A weighed bowl can be zeroed"); wake(b, item: 192, after: [192, 192]); ok(near(b.s.grams, 50, 6), "And filled") }
 do { let b = Bench(); wake(b, item: 60, after: []); ok(near(b.s.last, 60, 2), "One reading after the lift is enough"); wake(b, item: 0); ok(b.s.empty, "Touching the empty trackpad brings it back to 0") }
 do { let b = Bench(); wake(b, item: 400, after: Array(repeating: 400, count: 100), sensed: true); ok(b.s.locked && near(b.s.grams, 400, 2), "A big item the trackpad still senses locks too"); b.hold(1.5, 480); ok(near(b.s.grams, 480, 2), "Adding more to it shows") }
+do { let b = Bench(); for g in [53.0, 53, 53, 55] { wake(b, item: g, after: [g, g, g, g]); wake(b, item: 0) }; wake(b, item: 54, after: [54, 54, 54, 54]); ok(b.s.tries.count == 5 && near(b.s.grams, 53.6, 0.6), "Five tries average to \(b.s.grams) g, and empty taps do not count")
+    wake(b, item: 90, after: [90, 90, 90]); ok(b.s.tries.count == 1 && near(b.s.grams, 90, 1.5), "A different weight starts over"); b.s.newItem(); ok(b.s.empty && b.s.tries.isEmpty, "N clears the item"); wake(b, item: 91, after: [91, 91, 91]); ok(b.s.tries.count == 1, "So the next one is not mixed in") }
 /// Reports with nothing touching, 12 ms apart, then silence.
 func land(_ b: Bench, _ g: [Double]) { for v in g { b.t += 0.012; b.s.feed(b.t, force: Force(grams: v, x: 0.35, y: 0.6)); b.s.tick(b.t) }; b.quiet(2) }
 do { // Three real landings of a big object without a finger, from the log of 28 December 2026.
