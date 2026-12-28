@@ -32,7 +32,7 @@ final class ScaleView: NSView {
     override func keyDown(with e: NSEvent) {
         guard !e.isARepeat || entry != nil else { return }
         let key = e.charactersIgnoringModifiers?.lowercased() ?? "", enter = e.keyCode == 36 || e.keyCode == 76
-        if asking != nil { if enter { card.accept() } else if e.keyCode == 53 { card.decline() }; return }
+        if asking != nil { if enter { card.accept() } else if e.keyCode == 53 { card.decline() } else if key == "l" { act?(.logbook) }; return }
         if let text = entry {
             if e.keyCode == 53 { typed?(nil) } else if enter { typed?(text) } else if e.keyCode == 51 { entry = String(text.dropLast()) }
             else if key.count == 1, "0123456789.".contains(key), text.count < 7, key != "." || !text.contains(".") { entry = text + key }
@@ -110,9 +110,12 @@ final class ScaleView: NSView {
         for (row, i) in saved.indices.reversed().prefix(6).enumerated() {
             let y = 78 + CGFloat(row) * 27; text("\(i + 1)", 14, .regular, 0.9).draw(at: NSPoint(x: x, y: y + 2)); let v = text("\(unit.text(saved[i])) \(unit.rawValue)", 18, .bold); v.draw(at: NSPoint(x: x + side - v.size().width, y: y))
         }
-        if entry == nil, asking == nil {
-            var at = m; for (key, what) in on ? [("Space", "zero"), ("Return", "save"), ("U", "g or oz"), ("N", "next"), ("K", "calibrate"), ("F", scale.foil ? "foil off" : "foil on"), ("Esc", "stop")] : [("Space", "start"), ("U", "g or oz"), ("N", "next"), ("L", "open logbook")] {
-                let k = text(key, 14, .bold), d = text(what, 14, .regular, 0.92); k.draw(at: NSPoint(x: at, y: b.height - 38)); d.draw(at: NSPoint(x: at + k.size().width + 6, y: b.height - 38)); at += k.size().width + d.size().width + 30
+        if entry == nil {
+            let keys = asking != nil ? [(card.naming ? "⌘L" : "L", "logbook")] : on ? [("Space", "zero"), ("Return", "save"), ("U", "g or oz"), ("N", "next"), ("K", "calibrate"), ("F", scale.foil ? "foil off" : "foil on"), ("L", "logbook"), ("Esc", "stop")] : [("Space", "start"), ("U", "g or oz"), ("N", "next"), ("L", "logbook")]
+            let words = keys.map { (text($0.0, 14, .bold), text($0.1, 14, .regular, 0.92)) }, full = words.reduce(0) { $0 + $1.0.size().width + $1.1.size().width + 6 }
+            let gap = min(24, (b.width - m * 2 - full) / CGFloat(max(1, words.count - 1))); var at = m       // closer together in a small window
+            for (k, d) in words {
+                k.draw(at: NSPoint(x: at, y: b.height - 38)); d.draw(at: NSPoint(x: at + k.size().width + 6, y: b.height - 38)); at += k.size().width + d.size().width + 6 + gap
             }
         }
     }

@@ -3,7 +3,8 @@ import ScaleCore
 
 final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
     fileprivate var window: NSWindow!, view: ScaleView!
-    private var link: CADisplayLink?, noteTimer: Timer?, calibrating: Double?, spoken = "", drawn = 0.0, log: [String] = [], resume = false
+    private var link: CADisplayLink?, noteTimer: Timer?, calibrating: Double?, spoken = "", drawn = 0.0, log: [String] = [], resume = false, paused: Bool?       // paused for the logbook, and whether foil mode was on
+    fileprivate var open: (URL) -> Void = { NSWorkspace.shared.open($0) }
     fileprivate var logbook = Logbook(folder: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Grampad Logbook"))
     private let trackpad = Trackpad(), store = UserDefaults.standard
     private var scale: Scale { view.scale }
@@ -35,6 +36,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuI
     }
     /// The last ten weighings, to find out what went wrong with a reading. They stay on this Mac.
     private func writeLog() {
+        guard log.count > 1 else { return }
         let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Grampad")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true); let name = DateFormatter(); name.locale = Locale(identifier: "en_US_POSIX"); name.dateFormat = "yyyy-MM-dd HH-mm-ss"
         try? log.joined().write(to: dir.appendingPathComponent("weighing \(name.string(from: Date())).csv"), atomically: true, encoding: .utf8)
@@ -80,7 +82,14 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuI
     private func finishItem(_ message: String) {
         scale.nextItem(); view.asking = nil; window.makeFirstResponder(view); if resume { let foil = scale.foil; run(true); if foil { scale.foil = true } }; say(message)
     }
-    private func openLogbook() { try? FileManager.default.createDirectory(at: logbook.folder, withIntermediateDirectories: true); NSWorkspace.shared.open(logbook.folder) }
+    /// Works on every screen. Weighing pauses while the folder is in front, and goes on when the user comes back.
+    private func openLogbook() {
+        if view.on { let foil = scale.foil; run(false); paused = foil }
+        try? FileManager.default.createDirectory(at: logbook.folder, withIntermediateDirectories: true); open(logbook.folder)
+    }
+    func applicationDidBecomeActive(_ n: Notification) {
+        guard let foil = paused else { return }; paused = nil; run(true); if foil, view.on { scale.foil = true }
+    }
     private func finishCalibration(_ text: String?) {
         defer { view.entry = nil; calibrating = nil }
         guard let text, let raw = calibrating else { return }
@@ -92,7 +101,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuI
     private func run(_ on: Bool) {
         guard on != view.on, !on || NSApp.isActive else { return }
         if on {
-            scale.foil = false; view.note = nil; log = ["time,kind,trackpad says,grams,steady,last\n"]
+            paused = nil; scale.foil = false; view.note = nil; log = ["time,kind,trackpad says,grams,steady,last\n"]
             if let problem = trackpad.start(touches: { [weak self] in self?.receive($0, $1) }, force: { [weak self] in self?.receive($0) }) { say(problem); return }
             view.on = true; window.makeFirstResponder(view)
             NSApp.presentationOptions = [.hideDock, .hideMenuBar, .disableProcessSwitching]       // macOS undoes this on quit
@@ -111,7 +120,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuI
     private func buildMenu() {
         let bar = NSMenu(), app = NSMenu(), sub = NSMenu(title: "Scale")
         app.addItem(withTitle: "Quit Grampad", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        for (t, s) in [("Start", #selector(menuStart)), ("Switch Between g and oz", #selector(menuUnits)), ("Remove Calibration", #selector(menuUncalibrate)), ("Clear Saved Readings", #selector(menuClear)), ("Open Logbook", #selector(openLogbookMenu))] { sub.addItem(withTitle: t, action: s, keyEquivalent: "").target = self }
+        for (t, s) in [("Start", #selector(menuStart)), ("Switch Between g and oz", #selector(menuUnits)), ("Remove Calibration", #selector(menuUncalibrate)), ("Clear Saved Readings", #selector(menuClear)), ("Open Logbook", #selector(openLogbookMenu))] { sub.addItem(withTitle: t, action: s, keyEquivalent: s == #selector(openLogbookMenu) ? "l" : "").target = self }
         for m in [app, sub] { let i = NSMenuItem(); i.submenu = m; bar.addItem(i) }
         NSApp.mainMenu = bar
     }
@@ -158,20 +167,25 @@ func shots(_ dir: String) {
     shot("name-small", NSSize(width: 700, height: 580)) { pile($0); $0.asking = 182; $0.card.askName() }
     shot("calibrate") { weigh($0, 52); $0.entry = "50" }
 }
-/// --try-log <folder>: weighs a made-up item in the real window, then logs it with real key presses into that folder. Never touches the trackpad.
+/// --try-log <folder>: weighs a made-up item in the real window, then logs it with real key presses into that folder. Uses the trackpad only for a moment, to see that weighing goes on after the logbook.
 extension Delegate {
     func tryLog(_ dir: String) -> Int32 {
         logbook = Logbook(folder: URL(fileURLWithPath: dir)); var bad: Int32 = 0; let w = window!, v = view!; var t = 0.0
         func ok(_ good: Bool, _ what: String) { print(good ? "ok  " : "FAIL", what); if !good { bad = 1 } }
-        func key(_ s: String, _ code: UInt16 = 0) { for kind in [NSEvent.EventType.keyDown, .keyUp] { NSApp.sendEvent(NSEvent.keyEvent(with: kind, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: w.windowNumber, context: nil, characters: s, charactersIgnoringModifiers: s, isARepeat: false, keyCode: code)!) }; RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05)) }
+        func key(_ s: String, _ code: UInt16 = 0, _ mods: NSEvent.ModifierFlags = []) { for kind in [NSEvent.EventType.keyDown, .keyUp] { NSApp.sendEvent(NSEvent.keyEvent(with: kind, location: .zero, modifierFlags: mods, timestamp: 0, windowNumber: w.windowNumber, context: nil, characters: s, charactersIgnoringModifiers: s, isARepeat: false, keyCode: code)!) }; RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05)) }
         func weigh(_ g: Double) { v.scale.reset(); for f in [0.3, 0.6, 1, 1, 1, 1, 1, 0.5] { t += 0.012; v.scale.feed(t, force: Force(grams: g * f, x: 0.5, y: 0.5)) }; t += 0.1; v.scale.tick(t) }
         func files() -> [String] { ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).sorted() }
+        var opened = 0; open = { _ in opened += 1 }; key("l"); ok(opened == 1, "L opens the logbook from the start screen")
         key("n"); ok(v.asking == nil, "N without a weighing asks nothing")
         weigh(100); weigh(110); key("n"); ok(v.asking == 105 && !v.card.isHidden && !v.card.naming, "N asks about the average: \(v.asking ?? 0) g")
+        key("l"); ok(opened == 2 && v.asking == 105 && !v.card.naming, "L opens it from the question, which stays")
         key("\r", 36); ok(v.card.naming && files().isEmpty, "Return on Log asks for a name"); key("\r", 36); ok(v.card.naming && files().isEmpty, "An empty name is not saved")
+        key("l", 37, .command); ok(opened == 3 && v.card.naming, "Command-L opens it while naming")
         for c in "Nut 2" { key(String(c)) }; key("\r", 36); ok(files() == ["Nut 2.txt"] && v.asking == nil && v.card.isHidden, "Typing a name and Return saves one file: \(files())"); ok(v.scale.tries.isEmpty, "The next item starts fresh")
         weigh(50); key("n"); key("\r", 36); key("\u{1b}", 53); ok(!v.card.naming && v.asking != nil, "Esc goes back to the question"); key("\u{1b}", 53); ok(v.asking == nil && files().count == 1 && v.scale.tries.isEmpty, "Don't log saves nothing")
-        weigh(60); weigh(90); key("\u{7f}", 51); ok(v.scale.tries.count == 1, "Delete drops the last try"); key("n"); (v.card.subviews.compactMap { $0 as? NSButton }.first { $0.title == "Log" })?.performClick(nil); ok(v.card.naming, "Clicking Log works too")
+        weigh(60); weigh(90); key("\u{7f}", 51); ok(v.scale.tries.count == 1, "Delete drops the last try"); key("n"); (v.card.subviews.compactMap { $0 as? NSButton }.first { $0.title == "Log" })?.performClick(nil); ok(v.card.naming, "Clicking Log works too"); key("\u{1b}", 53); key("\u{1b}", 53)
+        weigh(70); v.on = true; key("l"); ok(opened == 4 && !v.on && v.scale.tries.count == 1, "L while weighing pauses it, frees the pointer and keeps the tries")
+        if NSApp.isActive { applicationDidBecomeActive(Notification(name: NSApplication.didBecomeActiveNotification)); ok(v.on && v.scale.tries.count == 1, "Coming back goes on weighing, with the same tries"); key("\u{1b}", 53); ok(!v.on, "Esc still stops") } else { print("skip Coming back: the window was not in front") }
         return bad
     }
 }

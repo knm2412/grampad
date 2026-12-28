@@ -38,7 +38,7 @@ Press N when you are done with an item. Grampad asks whether to log it. If you d
 | K | Calibrate |
 | N | Next item: log this one or not |
 | Delete | Drop the last try |
-| L | Open the logbook folder |
+| L | Open the logbook folder, on any screen (Command-L while typing a name). Weighing goes on when you come back |
 | F | Foil mode on or off |
 | Esc | Stop, and free the pointer |
 
