@@ -19,7 +19,7 @@ final class SheetPicture {
     private struct Corner { var at: SIMD2<Float>, pad = SIMD2<Float>(0, 0), color: SIMD4<Float> }
     /// One point of the cloth: where it lands in the picture, where it is on the sheet in millimetres, how steep and deep it is, and how much a ball shades it.
     private struct Thread { var at: SIMD2<Float>, place: SIMD2<Float>, slope: SIMD2<Float>, sag: Float, shade: Float }
-    private struct Look { var size: SIMD2<Float>, sheet = SIMD2(Float(Sheet.width), Float(Sheet.height)), base: SIMD4<Float>, sun: SIMD4<Float> }
+    private struct Look { var size: SIMD2<Float>, sheet = SIMD2(Float(Sheet.width), Float(Sheet.height)), base: SIMD4<Float>, sun: SIMD4<Float>, line = SIMD4<Float>(1, 0, 0, 0) }
     private static let fine = 3, n = (Sheet.columns - 1) * fine + 1, m = (Sheet.rows - 1) * fine + 1       // cloth points, three times as close as the physics
     private let device: MTLDevice, queue: MTLCommandQueue, pipe: MTLRenderPipelineState, silk: MTLRenderPipelineState, weave: MTLBuffer
     private var smooth: MTLTexture?, flat: MTLTexture?, corners: [Corner] = [], threads: [Thread] = [], store: MTLBuffer?, cloth: MTLBuffer?, pixels: MTLBuffer?
@@ -39,7 +39,7 @@ final class SheetPicture {
         fragment float4 paint(Out in [[stage_in]]) { return float4(in.color.rgb * in.color.a, in.color.a); }
 
         struct Thread { float2 at; float2 place; float2 slope; float sag; float shade; };
-        struct Look { float2 size; float2 sheet; float4 base; float4 sun; };
+        struct Look { float2 size; float2 sheet; float4 base; float4 sun; float4 line; };
         struct Cloth { float4 at [[position]]; float2 place; float2 slope; float sag; float shade; };
         vertex Cloth drape(const device Thread *c [[buffer(0)]], constant Look &k [[buffer(1)]], uint i [[vertex_id]]) {
             return { float4(c[i].at.x / k.size.x * 2 - 1, 1 - c[i].at.y / k.size.y * 2, 0, 1), c[i].place, c[i].slope, c[i].sag, c[i].shade };
@@ -56,9 +56,12 @@ final class SheetPicture {
             c = mix(c, c * 0.55 + k.sun.rgb * 0.50, saturate((in.sag - 3) / 20) * 0.60);       // warm where something presses
             c *= 1 - in.shade;
             c += (fract(sin(dot(in.at.xy, float2(12.9898, 78.233))) * 43758.5453) - 0.5) / 160;       // hides steps between close colours
-            float2 q = abs(in.place - k.sheet / 2) - k.sheet / 2 + 6; float rim = length(max(q, 0)) + min(max(q.x, q.y), 0.0) - 6, soft = max(fwidth(rim), 0.02);       // millimetres to the rounded edge
-            c = mix(c, bright, smoothstep(-1.3, -0.2, rim) * 0.30);       // a rolled hem
-            float a = 1 - smoothstep(-soft, 0.0, rim); return float4(saturate(c) * a, a);
+            // The board's grid is woven in, so it bends with every fold. Lines keep their width in pixels, however steep the cloth is.
+            float2 one = max(fwidth(in.place), 0.0001), gap = k.sheet / float2(20, 12), off = abs(fract(in.place / gap + 0.5) - 0.5) * gap / one, wide = k.line.x * 0.55;
+            float2 on = 1 - smoothstep(wide - 0.5, wide + 0.7, off); float grid = max(on.x, on.y) * (0.24 + 0.50 * saturate(abs(in.sag) / 9)) * (0.55 + 0.45 * saturate(lit));
+            c = mix(c, float3(1), grid);
+            float2 rim = min(in.place, k.sheet - in.place) / one; c = mix(c, float3(1), 0.95 * (1 - smoothstep(k.line.x * 2.2 - 0.6, k.line.x * 2.2 + 0.6, min(rim.x, rim.y))));
+            return float4(saturate(c), 1);
         }
         """
         guard let d = MTLCreateSystemDefaultDevice(), let q = d.makeCommandQueue(), let lib = try? d.makeLibrary(source: source, options: nil) else { return nil }
@@ -82,9 +85,9 @@ final class SheetPicture {
     }
 
     /// The picture for a box of this size, clear around the sheet. Time moves the folds.
-    func image(_ sheet: Sheet, _ things: [Contact], _ size: CGSize, _ base: Tone, scale: CGFloat, time: Double = 0) -> CGImage? {
+    func image(_ sheet: Sheet, _ things: [Contact], _ size: CGSize, _ base: Tone, scale: CGFloat, time: Double = 0, line: Float = 1) -> CGImage? {
         guard size.width > 4, size.height > 4 else { return nil }
-        build(sheet, things, size, base, Float(time)); return render(size, scale, base)
+        build(sheet, things, size, base, Float(time)); return render(size, scale, base, line)
     }
 
     /// The physics on a finer grid, with the loose folds of cloth on top and pleats that pull in towards the deepest point.
@@ -109,7 +112,9 @@ final class SheetPicture {
             let bend = 1.7 * sin(0.034 * x - 0.030 * y + 0.16 * time) + 1.1 * sin(0.062 * y + 0.021 * x - 0.11 * time + 2), p = 0.098 * x + 0.088 * y + bend + 0.24 * time
             var fold = 0.80 * sin(p) + 0.20 * sin(2 * p + 0.9) + 0.30 * sin(-0.060 * x + 0.150 * y + 1.4 * bend - 0.19 * time) + 0.13 * sin(0.21 * x + 0.16 * y - 1.6 * bend + 0.31 * time)
             if pull > 0 { let d = SIMD2(x, y) - o, r = (d * d).sum().squareRoot(), a = atan2(d.y, d.x); fold += pull * { $0 * $0 * (3 - 2 * $0) }(min(1, max(0, (r - 6) / 14))) * exp(-r / 36) * (sin(7 * a + 1.3 * sin(2 * a + 0.6)) + 0.5 * sin(11 * a + 2 + 0.9 * sin(3 * a))) }
-            z[j * n + i] += fold
+            // Pinned along the frame, so the board keeps its straight edges.
+            let side = min(x, Float(Sheet.width) - x), end = min(y, Float(Sheet.height) - y); func soft(_ d: Float) -> Float { let q = min(1, max(0, d)); return q * q * (3 - 2 * q) }; func ease(_ over: Float) -> Float { soft(side / over) * soft(end / over) }
+            z[j * n + i] = z[j * n + i] * ease(3) + fold * ease(11)
         } } }
         return z
     }
@@ -127,11 +132,6 @@ final class SheetPicture {
             threads.append(Thread(at: at(spot.x, spot.y, z[k]), place: spot, slope: SIMD2((z[j * n + r] - z[j * n + l]) / (Float(r - l) * cell), (z[t * n + i] - z[b * n + i]) / (Float(t - b) * cell)), sag: z[k], shade: shade))
         } }
         func plain(_ draw: () -> Void) { let from = corners.count; draw(); parts.append(.plain(from..<corners.count)) }
-        // A soft shadow lifts the cloth off the window.
-        plain {
-            let r: Float = 7, round = (0..<40).map { k -> SIMD2<Float> in let a = (Float(k % 10) / 9 + Float(k / 10)) * .pi / 2, right = k / 10 == 0 || k / 10 == 3, top = k < 20; return at((right ? w - r : r) + r * cos(a), (top ? h - r : r) + r * sin(a), 0) }
-            for k in 0..<16 { let g = 0.97 + Float(k) * 0.0052, ink = color(dark.dark, 0.008 + 0.0035 * Float(16 - k)), o = mid + SIMD2(0, 2 * s), q = round.map { o + ($0 - mid) * SIMD2(g, g * 1.02) }; for i in q.indices { triangle(o, q[i], q[(i + 1) % q.count], ink, ink, ink) } }
-        }
         // A ball waits until the rows under it are drawn. Its row is the near side of its foot.
         let placed = things.map { t -> (t: Contact, r: Float, row: Int) in let r = radius(t); return (t, r, min(m - 2, max(0, Int((Float(t.y) * h - r) / cell)))) }.sorted { $0.row > $1.row }
         var drawn = 0       // rows, counted from the far edge
@@ -148,19 +148,19 @@ final class SheetPicture {
         if drawn < m - 1 { parts.append(.rows(drawn..<m - 1)) }
     }
 
-    private func render(_ size: CGSize, _ scale: CGFloat, _ base: Tone) -> CGImage? {
+    private func render(_ size: CGSize, _ scale: CGFloat, _ base: Tone, _ line: Float) -> CGImage? {
         let w = Int(size.width * scale), h = Int(size.height * scale), row = (w * 4 + 255) / 256 * 256
         if flat?.width != w || flat?.height != h {
             let t = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: w, height: h, mipmapped: false); t.usage = .renderTarget; t.storageMode = .private; flat = device.makeTexture(descriptor: t)
             t.textureType = .type2DMultisample; t.sampleCount = 4; smooth = device.makeTexture(descriptor: t); pixels = device.makeBuffer(length: row * h, options: .storageModeShared)
         }
-        let bytes = corners.count * MemoryLayout<Corner>.stride; if (store?.length ?? 0) < bytes { store = device.makeBuffer(length: bytes * 5 / 4, options: .storageModeShared) }
+        let bytes = corners.count * MemoryLayout<Corner>.stride; if store == nil || store!.length < bytes { store = device.makeBuffer(length: max(4096, bytes * 5 / 4), options: .storageModeShared) }
         let span = threads.count * MemoryLayout<Thread>.stride; if (cloth?.length ?? 0) < span { cloth = device.makeBuffer(length: span, options: .storageModeShared) }
         guard let store, let cloth, let flat, let smooth, let pixels, let run = queue.makeCommandBuffer() else { return nil }
-        corners.withUnsafeBytes { store.contents().copyMemory(from: $0.baseAddress!, byteCount: bytes) }; threads.withUnsafeBytes { cloth.contents().copyMemory(from: $0.baseAddress!, byteCount: span) }
+        if bytes > 0 { corners.withUnsafeBytes { store.contents().copyMemory(from: $0.baseAddress!, byteCount: bytes) } }; threads.withUnsafeBytes { cloth.contents().copyMemory(from: $0.baseAddress!, byteCount: span) }
         let pass = MTLRenderPassDescriptor(), c = pass.colorAttachments[0]!; c.texture = smooth; c.resolveTexture = flat; c.loadAction = .clear; c.storeAction = .multisampleResolve; c.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
         guard let e = run.makeRenderCommandEncoder(descriptor: pass) else { return nil }
-        var look = Look(size: SIMD2(Float(size.width), Float(size.height)), base: color(base), sun: color(.sun)); let row6 = (Self.n - 1) * 6
+        var look = Look(size: SIMD2(Float(size.width), Float(size.height)), base: color(base), sun: color(.sun), line: SIMD4(line * Float(scale), 0, 0, 0)); let row6 = (Self.n - 1) * 6
         for p in parts {
             switch p {
             case .plain(let r): e.setRenderPipelineState(pipe); e.setVertexBuffer(store, offset: 0, index: 0); e.setVertexBytes(&look.size, length: 8, index: 1); if !r.isEmpty { e.drawPrimitives(type: .triangle, vertexStart: r.lowerBound, vertexCount: r.count) }

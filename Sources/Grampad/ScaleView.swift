@@ -140,5 +140,5 @@ func drawIcon(_ g: CGContext, _ side: CGFloat, _ picture: SheetPicture) {
     for _ in 0..<240 { sheet.advance(1 / 60, [Sheet.Load(x: Sheet.width / 2, y: Sheet.height / 2, radius: 8, depth: 17)]) }
     g.addPath(CGPath(roundedRect: box, cornerWidth: side * 0.18, cornerHeight: side * 0.18, transform: nil)); g.clip(); g.setFillColor(base.cg); g.fill(box)
     let area = box.insetBy(dx: -side * 0.6, dy: -side * 0.16)
-    if let image = picture.image(sheet, [Contact(id: 1, x: 0.5, y: 0.5, pressure: 4000, finger: false)], area.size, base, scale: 1) { g.draw(image, in: area) }
+    if let image = picture.image(sheet, [Contact(id: 1, x: 0.5, y: 0.5, pressure: 4000, finger: false)], area.size, base, scale: 1, line: max(0.35, Float(side) / 320)) { g.draw(image, in: area) }
 }
