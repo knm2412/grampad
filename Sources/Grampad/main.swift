@@ -31,10 +31,13 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuI
     private func receive(_ on: [Contact], _ said: String) {
         guard view.on else { return }; scale.feed(now, contacts: on); note("touch", said)
     }
-    /// The last weighing, to find out what went wrong with a reading. Stays on this Mac and is replaced each time.
+    /// The last ten weighings, to find out what went wrong with a reading. They stay on this Mac.
     private func writeLog() {
         let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Grampad")
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true); try? log.joined().write(to: dir.appendingPathComponent("last.csv"), atomically: true, encoding: .utf8)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true); let name = DateFormatter(); name.locale = Locale(identifier: "en_US_POSIX"); name.dateFormat = "yyyy-MM-dd HH-mm-ss"
+        try? log.joined().write(to: dir.appendingPathComponent("weighing \(name.string(from: Date())).csv"), atomically: true, encoding: .utf8)
+        let mine = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).filter { $0.hasPrefix("weighing ") && $0.hasSuffix(".csv") }.sorted()
+        for old in mine.dropLast(10) { try? FileManager.default.removeItem(at: dir.appendingPathComponent(old)) }
     }
     private func say(_ s: String) { view.note = s; noteTimer?.invalidate(); noteTimer = .scheduledTimer(withTimeInterval: 3.5, repeats: false) { [weak self] _ in self?.view.note = nil } }
 
@@ -45,7 +48,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuI
         case .zero: scale.rezero(); log.append("\(now),space,,,,\n")
         case .units: view.unit = view.unit == .g ? .oz : .g; store.set(view.unit.rawValue, forKey: "unit")
         case .save:
-            guard let g = scale.last ?? (scale.steady && !scale.empty ? scale.grams : nil) else { say("Nothing to save yet. Wait for a steady reading"); return }
+            guard let g = scale.steady && scale.grams >= Scale.smallest ? scale.grams : scale.last else { say("Nothing to save yet. Wait for a steady reading"); return }
             view.saved.append(g); store.set(view.saved, forKey: "saved"); say("Saved \(view.unit.text(g)) \(view.unit.rawValue)")
         case .calibrate:
             guard view.on, let raw = scale.calibrationReading else { say("Weigh something you know first, 20 g or more. Ten US nickels are 50 g"); return }

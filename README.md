@@ -39,7 +39,9 @@ For the next item, take the first one off and start again from step 2.
 ## What to expect
 
 - The number on screen stays after you take the item off, because the trackpad is asleep by then. The next touch refreshes it.
-- While your finger is down, its push is part of the number.
+- While your finger is down, its push is part of the number, so the number is dimmed.
+- Expect to be off by a gram or two. Weigh something twice if it matters.
+- Something wider than the trackpad rests partly on the metal around it and reads too light. Put a bottle cap or another small thing in the middle, weigh it, press Space to zero it, and balance the item on top.
 - The trackpad reports whole numbers that are close to grams, so very light things are hard to weigh.
 - It only zeroes when you press Space.
 - A heavier item may make the trackpad click. That is normal.
@@ -49,7 +51,7 @@ For the next item, take the first one off and start again from step 2.
 
 Swift, AppKit and Metal. The weight comes from MultitouchSupport, a private macOS framework, so a macOS update could break it and the app cannot go on the App Store.
 
-The framework reports pressure in two ways. Each touch has its own, and there is also the force on the whole pad with its balance point. Both stop when the trackpad sleeps, and only something like skin wakes it. But the whole-pad force keeps coming for a few hundredths of a second after the last finger lifts. Grampad reads the weight in that moment, when only the item is pressing.
+The framework reports pressure in two ways. Each touch has its own, and there is also the force on the whole pad with its balance point. Both stop when the trackpad sleeps, and only something like skin wakes it. But the whole-pad force keeps coming for a moment after the last finger lifts. The first few readings are the item alone, and then the trackpad fades them to zero within half a second. Grampad locks the weight on those first few.
 
 - `Sources/ScaleCore`: averaging, steadiness, zeroing, calibration, and the physics of the sheet. No trackpad code, so it can be tested alone.
 - `Sources/Grampad`: the app, the drawing and the trackpad reader.
@@ -60,6 +62,6 @@ swift run -c release SelfTest              # checks
 swift run -c release Grampad --listen 10   # prints what the trackpad reports for 10 seconds
 ```
 
-The app keeps a log of the last weighing in `~/Library/Logs/Grampad/last.csv`. It stays on your Mac.
+The app keeps a log of the last ten weighings in `~/Library/Logs/Grampad`. They stay on your Mac.
 
 [TrackWeight](https://github.com/KrishKrosh/TrackWeight) weighed things on a trackpad first and found that the pressure values are in grams.

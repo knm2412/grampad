@@ -43,7 +43,7 @@ final class ScaleView: NSView {
         if scale.grams > Scale.heavy { return "Too heavy. Take it off the trackpad" }
         if scale.finger { return "Put the item on, then lift your finger" }
         if scale.empty { return "Hold one finger on the trackpad" }
-        if scale.steady { return scale.grams < 0 ? "Below zero. Press Space to zero again" : "Steady" }
+        if scale.steady { return scale.grams < 0 ? "Below zero. Press Space to zero again" : scale.locked ? "Weighed" : "Steady" }
         return "Settling"
     }
     override func accessibilityValue() -> Any? { "\(headline). \(unit.text(scale.grams)) \(unit == .g ? "grams" : "ounces")" }
@@ -75,7 +75,8 @@ final class ScaleView: NSView {
         // Reading, as large as fits beside the saved list
         text(headline, 20, .semibold).draw(at: NSPoint(x: m, y: 46))
         let digits = entry.map { $0.isEmpty ? "0" : $0 } ?? unit.text(scale.grams), mark = text(entry != nil ? "g" : unit.rawValue, 40, .bold), room = b.width - m * 2 - side - 30 - mark.size().width - 10
-        var number = text(digits, 150, .heavy, entry?.isEmpty == true ? 0.5 : 1, wide: true); if number.size().width > room { number = text(digits, 150 * room / number.size().width, .heavy, 1, wide: true) }
+        let faint = entry?.isEmpty == true || entry == nil && scale.finger       // a finger's push is still in it
+        var number = text(digits, 150, .heavy, faint ? 0.5 : 1, wide: true); if number.size().width > room { number = text(digits, 150 * room / number.size().width, .heavy, faint ? 0.5 : 1, wide: true) }
         let size = number.size(), foot: CGFloat = 212, font = number.attribute(.font, at: 0, effectiveRange: nil) as! NSFont, small = mark.attribute(.font, at: 0, effectiveRange: nil) as! NSFont
         number.draw(at: NSPoint(x: m - 6, y: foot - font.ascender)); mark.draw(at: NSPoint(x: m + size.width + 4, y: foot - small.ascender))
 
@@ -83,7 +84,8 @@ final class ScaleView: NSView {
         let good = scale.steady && !scale.finger && scale.grams >= Scale.smallest, p = scale.progress
         if entry != nil { text("Type grams, then Return. Esc cancels", 15, .medium).draw(at: NSPoint(x: m, y: 228)) }
         else if on, scale.empty, !scale.zeroing, let last = scale.last { text("Last: \(unit.text(last)) \(unit.rawValue). Return saves it", 15, .medium).draw(at: NSPoint(x: m, y: 228)) }
-        else if on, p > 0 {
+        else if on, scale.locked, !scale.empty { text("Return saves it", 15, .medium).draw(at: NSPoint(x: m, y: 228)) }
+        else if on, p > 0, !scale.finger {
             g.setFillColor(CGColor(gray: 1, alpha: 0.3)); g.addPath(CGPath(roundedRect: CGRect(x: m, y: 235, width: 200, height: 6), cornerWidth: 3, cornerHeight: 3, transform: nil)); g.fillPath()
             g.setFillColor(Tone.white.cg); g.addPath(CGPath(roundedRect: CGRect(x: m, y: 235, width: max(6, 200 * p), height: 6), cornerWidth: 3, cornerHeight: 3, transform: nil)); g.fillPath()
             if good { text("± " + (unit == .g ? String(format: "%.0f g", max(1, scale.wobble)) : String(format: "%.2f oz", max(1, scale.wobble) / 28.35)), 15, .medium).draw(at: NSPoint(x: m + 214, y: 228)) }

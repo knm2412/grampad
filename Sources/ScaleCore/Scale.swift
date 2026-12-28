@@ -17,6 +17,7 @@ public final class Scale {
     static let settle = 0.8         // seconds of calm before a reading counts as steady
     static let keep = 1.5           // seconds averaged into a steady reading
     static let quick = 0.15         // seconds averaged into a moving reading
+    static let wanted = 4           // readings around the moment a finger lifts that make a weight
     public static let smallest = 3.0, heavy = 3000.0
 
     public private(set) var contacts: [Contact] = [], force = Force(grams: 0, x: 0.5, y: 0.5)
@@ -25,29 +26,34 @@ public final class Scale {
     public private(set) var zeroing = false
     /// Multiplies the trackpad's numbers. 1 until the user calibrates.
     public var factor = 1.0
-    private var samples: [(t: Double, raw: Double)] = [], calmFrom = 0.0, now = 0.0, zero = 0.0, total = false, alone: [Double] = [], heard = 0.0
+    private var samples: [(t: Double, raw: Double)] = [], calmFrom = 0.0, now = 0.0, zero = 0.0, total = false, heard = 0.0, held: Double?, lift: [Double]?, more = 0
 
     public init() {}
 
-    /// The whole pad's force. The best source, because it needs no finger.
+    /// The whole pad's force. The best source, because it also covers things the trackpad cannot sense as a touch.
     public func feed(_ t: Double, force f: Force) {
-        if f.grams >= 5 { total = true }       // seen working, so touches are no longer needed for weight
-        heard = t; if contacts.isEmpty { alone.append(f.grams) }
-        if total || contacts.isEmpty { force = f; add(t) }
+        if f.grams >= 5 { total = true }; guard total || contacts.isEmpty else { return }; heard = t
+        if lift != nil { lift!.append(f.grams); if lift!.count >= Self.wanted { lock() }; return }
+        if let held { more = f.grams > held + max(4, held * 0.05) ? more + 1 : 0; if more < 3 { return }; release() }       // something was added
+        force = f; add(t)
     }
-    /// Touches. They only give the weight on a Mac that never reports the whole pad's force.
+    /// Touches. They tell when a finger lifts, and give the weight on a Mac that never reports the whole pad's force.
     public func feed(_ t: Double, contacts on: [Contact]) {
-        contacts = on; heard = t; if !on.isEmpty { alone = [] }; guard !total else { return }
+        let had = finger; contacts = on; heard = t
+        if total { if finger, !had { release() } else if had, !finger { lift = [force.grams] }; return }
         let sum = on.reduce(0) { $0 + $1.pressure }, w = max(sum, 0.001)
         force = Force(grams: sum, x: on.isEmpty ? 0.5 : on.reduce(0) { $0 + $1.x * $1.pressure } / w, y: on.isEmpty ? 0.5 : on.reduce(0) { $0 + $1.y * $1.pressure } / w); add(t)
     }
-    /// Once per drawn frame. When the trackpad falls asleep, the readings from after the finger left are the answer, and it is held.
-    public func tick(_ t: Double) {
-        if total, contacts.isEmpty, t - heard > 0.08, !alone.isEmpty {
-            let clean = alone.suffix(8).dropFirst(alone.count > 2 ? 1 : 0).sorted(); alone = []       // the first can still hold a trace of the finger
-            force.grams = clean[clean.count / 2]; samples = []; add(t)
-        } else if t - now > 0.03 { add(t) }
+    /// Once per drawn frame. The trackpad goes quiet when it sleeps, so the last force still counts.
+    public func tick(_ t: Double) { if lift != nil { if t - heard > 0.06 { now = t; lock() } } else if held == nil, t - now > 0.03 { add(t) } }
+
+    /// The finger just left. The first readings are the item alone. After them the trackpad fades the weight to nothing within half a second, so the rest is ignored.
+    private func lock() {
+        let c = (lift ?? []).sorted(); lift = nil; guard !c.isEmpty else { return }
+        let g = (c[(c.count - 1) / 2] + c[c.count / 2]) / 2; held = g; force.grams = g; more = 0
+        if zeroing { zero = g; zeroing = false; last = nil } else if grams >= Self.smallest { last = grams }
     }
+    private func release() { held = nil; lift = nil; more = 0; samples = [] }
 
     private func add(_ t: Double) {
         if samples.isEmpty { calmFrom = t }
@@ -59,18 +65,20 @@ public final class Scale {
         if zeroing { zero = mean(from: calmFrom); zeroing = false; last = nil } else if grams >= Self.smallest { last = grams }
     }
     /// Take off everything on the trackpad now, such as a bowl.
-    public func rezero() { zeroing = true; calmFrom = now }
-    public func reset() { samples = []; contacts = []; zero = 0; zeroing = false; last = nil; total = false; alone = []; force = Force(grams: 0, x: 0.5, y: 0.5) }
+    public func rezero() { if let held { zero = held; last = nil } else { zeroing = true; calmFrom = now } }
+    public func reset() { samples = []; contacts = []; zero = 0; zeroing = false; last = nil; total = false; held = nil; lift = nil; more = 0; force = Force(grams: 0, x: 0.5, y: 0.5) }
 
     private func mean(from: Double) -> Double { let s = samples.filter { $0.t >= from }; return s.isEmpty ? samples.last?.raw ?? 0 : s.reduce(0) { $0 + $1.raw } / Double(s.count) }
     private var isCalm: Bool { now - calmFrom >= Self.settle }
-    private var net: Double { samples.isEmpty ? 0 : mean(from: isCalm ? calmFrom : now - Self.quick) - zero }
+    private var net: Double { if let held { return held - zero }; return samples.isEmpty ? 0 : mean(from: isCalm ? calmFrom : now - Self.quick) - zero }
 
     public var grams: Double { net * factor }
     public var empty: Bool { abs(grams) < Self.smallest }
-    public var steady: Bool { !zeroing && isCalm }
+    /// Weighed as a finger lifted, and kept until the next touch.
+    public var locked: Bool { held != nil }
+    public var steady: Bool { !zeroing && (locked || isCalm) }
     /// 0 to 1 while a reading settles.
-    public var progress: Double { empty && !zeroing ? 0 : min(1, max(0, (now - calmFrom) / Self.settle)) }
+    public var progress: Double { locked || empty && !zeroing ? 0 : min(1, max(0, (now - calmFrom) / Self.settle)) }
     public var finger: Bool { contacts.contains { $0.finger } }
     /// How much the reading wobbles, as one standard deviation.
     public var wobble: Double {
