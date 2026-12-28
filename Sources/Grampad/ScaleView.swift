@@ -50,9 +50,11 @@ final class ScaleView: NSView {
         guard on else { return "Press Space or click to start" }
         if scale.zeroing { return scale.finger ? "Lift your finger to zero" : "Zeroing" }
         if scale.grams > Scale.heavy { return "Too heavy. Take it off the trackpad" }
+        if scale.belowZero { return "Not at zero yet. Lift your finger, then put it back" }
+        if scale.missed { return "That did not count. Take it off, tap once, try again" }
         if scale.finger { return "Put the item on, then lift your finger" }
         if scale.empty { return !scale.foil ? "Put the item down, or hold a finger first" : scale.contacts.isEmpty ? "Foil not sensed. Press it flat or move it" : "Foil sensed. Put something on" }
-        if scale.steady { return scale.grams < 0 ? "Below zero. Press Space to zero again" : scale.rough ? "Rough weight. Hold a finger for a closer one" : scale.locked ? "Weighed" : "Steady" }
+        if scale.steady { return scale.grams < 0 ? "Below zero. Press Space to zero again" : scale.rough ? "Rough weight. Start with a finger for a closer one" : scale.locked ? "Weighed. Take it off and tap once before the next" : "Steady" }
         return "Settling"
     }
     /// Shown from the first weighing of an item until the next item.

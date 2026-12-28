@@ -41,11 +41,26 @@ public final class Scale {
     public var factor = 1.0
     private var samples: [(t: Double, raw: Double)] = [], calmFrom = 0.0, now = 0.0, zero = 0.0, total = false, heard = 0.0, held: Double?, lift: [Double]?, more = 0, burst: [Double] = [], fading = false
 
+    // When the trackpad falls asleep it calls whatever lies on it zero. Take that off, and the pad is really below zero but reports 0, so a finger seems
+    // to weigh nothing and the next item reads too light. How far below cannot be known. A short lift with nothing on the pad puts it right.
+    private var downAt = 0.0, upAt = 0.0, most = 0.0, suspect = false, stuck = false, deaf = false, slept = false, zeroed = false
+    /// The pad is below zero, so this touch cannot weigh anything.
+    public var belowZero: Bool { stuck && finger }
+    /// The last try was made below zero, and was thrown away.
+    public private(set) var missed = false
+
     public init() {}
+
+    private func hear(_ t: Double) { if t - heard > 0.2 { burst = []; fading = false; again = true; landing = false; deaf = false; slept = true }; heard = t }
+    /// A resting finger pushes with 10 g or so. Hardly anything means the pad is below zero, above all right after an item was on it.
+    private func checkFinger(_ t: Double, _ grams: Double) {
+        guard finger else { return }; most = max(most, grams); let since = t - downAt
+        if since >= 0.25 && most <= 1 || suspect && since >= 0.4 && most < 8 { stuck = true }
+    }
 
     /// The whole pad's force. The best source, because it also covers things the trackpad cannot sense as a touch.
     public func feed(_ t: Double, force f: Force) {
-        if f.grams >= 5 { total = true }; guard total || contacts.isEmpty else { return }; if t - heard > 0.2 { burst = []; fading = false; again = true; landing = false }; heard = t
+        checkFinger(t, f.grams); if f.grams >= 5 { total = true }; guard total || contacts.isEmpty else { return }; hear(t)
         if lift != nil { lift!.append(f.grams); if lift!.count >= Self.wanted { lock() }; return }
         if total, contacts.isEmpty { land(f); return }
         if let held { more = f.grams > held + max(4, held * 0.05) ? more + 1 : 0; if more < 3 { return }; release() }       // something was added
@@ -53,7 +68,8 @@ public final class Scale {
     }
     /// Touches. They tell when a finger lifts, and give the weight on a Mac that never reports the whole pad's force.
     public func feed(_ t: Double, contacts on: [Contact]) {
-        let had = finger; contacts = on; heard = t
+        let had = finger; contacts = on; hear(t)
+        if finger, !had { if t - upAt >= 0.3 { stuck = false }; downAt = t; most = 0; missed = false } else if had, !finger { upAt = t }
         if total { if finger, !had || rough { release() } else if had, !finger { lift = [force.grams] }; return }
         let sum = on.reduce(0) { $0 + $1.pressure }, w = max(sum, 0.001)
         force = Force(grams: sum, x: on.isEmpty ? 0.5 : on.reduce(0) { $0 + $1.x * $1.pressure } / w, y: on.isEmpty ? 0.5 : on.reduce(0) { $0 + $1.y * $1.pressure } / w); add(t)
@@ -68,22 +84,26 @@ public final class Scale {
     /// The finger just left. The first readings are the item alone. After them the trackpad fades the weight to nothing within half a second, so the rest is ignored.
     private func lock() {
         let c = (lift ?? []).sorted(); lift = nil; guard !c.isEmpty else { return }
-        let g = (c[(c.count - 1) / 2] + c[c.count / 2]) / 2; held = g; force.grams = g; more = 0; rough = false; fading = true
+        let g = (c[(c.count - 1) / 2] + c[c.count / 2]) / 2; suspect = g >= Self.smallest
+        if stuck, suspect, !zeroing { release(); force.grams = 0; missed = true; deaf = true; return }       // too light by an unknown amount
+        held = g; force.grams = g; more = 0; rough = false; fading = true
         if zeroing { zero = g; zeroing = false; last = nil } else { keepLast(); count(g - zero) }
     }
     private func keepLast() { if grams >= Self.smallest { last = grams } }
     /// Weight with nothing touching: an item landing without a finger. Follows it up and stays at the top. The middle of a few readings, so one knock does not count.
     private func land(_ f: Force) {
+        if deaf { return }       // what is left of a try that did not count
         if fading { guard let held, f.grams > held * 1.15 + 8 else { more = 0; return }; more += 1; if more < 3 { return }; fading = false; burst = [] }       // the fade after a lift, unless more was put on
         burst.append(f.grams); guard burst.count >= 3 else { return }
         let top = burst.suffix(7).sorted()[min(burst.count, 7) / 2]; guard top >= 15 else { return }
+        if zeroed, again { held = nil; zero = 0; zeroed = false }       // the pad has zeroed itself by now
         // Taking an item off knocks the pad too. That must not replace a weight.
         // Putting the same item down again comes close to the last weight, so that is a new try, also when it is lower.
         if let held, top <= (rough ? again ? held * 0.6 : held : held * 1.15 + 8) { return }
         again = false
-        held = top; force = Force(grams: top, x: f.x, y: f.y); rough = true; counted = false; keepLast()
+        held = top; force = Force(grams: top, x: f.x, y: f.y); rough = true; counted = false; suspect = true; missed = false; keepLast()
     }
-    private func release() { landing = false; held = nil; rough = false; fading = false; burst = []; lift = nil; more = 0; samples = [] }
+    private func release() { if slept, !foil { zero = 0; zeroed = false }; slept = false; landing = false; held = nil; rough = false; fading = false; burst = []; lift = nil; more = 0; samples = [] }
 
     private func add(_ t: Double) {
         if samples.isEmpty { calmFrom = t }
@@ -96,8 +116,8 @@ public final class Scale {
         if zeroing { zero = mean(from: calmFrom); zeroing = false; last = nil } else if grams >= Self.smallest { last = grams; if !placed { count(net) } }       // with foil, each time something is put on is one try
     }
     /// Take off everything on the trackpad now, such as a bowl.
-    public func rezero() { if let held { zero = held; last = nil } else { zeroing = true; calmFrom = now } }
-    public func reset() { samples = []; contacts = []; zero = 0; zeroing = false; last = nil; placed = false; total = false; release(); force = Force(grams: 0, x: 0.5, y: 0.5) }
+    public func rezero() { if let held { zero = held; last = nil; zeroed = true; slept = false } else { zeroing = true; calmFrom = now } }
+    public func reset() { stuck = false; suspect = false; missed = false; deaf = false; zeroed = false; samples = []; contacts = []; zero = 0; zeroing = false; last = nil; placed = false; total = false; release(); force = Force(grams: 0, x: 0.5, y: 0.5) }
 
     private func mean(from: Double) -> Double { let s = samples.filter { $0.t >= from }; return s.isEmpty ? samples.last?.raw ?? 0 : s.reduce(0) { $0 + $1.raw } / Double(s.count) }
     private var isCalm: Bool { now - calmFrom >= Self.settle }

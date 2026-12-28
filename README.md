@@ -21,6 +21,7 @@ open build/Grampad.app
 2. Hold one finger on the trackpad. This keeps it awake.
 3. Put the item on beside your finger.
 4. Lift your finger. The weight is taken just after it leaves, so it does not matter how still you held it. Return saves the reading.
+5. Take the item off and tap the trackpad once before the next one. The trackpad falls asleep and calls whatever is on it zero, so without the tap it can start below zero and read too light. If that happens, Grampad says so and does not count the try.
 
 One try can be off by a gram or two. Weigh the same item again as often as you like: the average of all its tries shows under the number. Delete drops the last try if it slipped.
 
@@ -71,6 +72,7 @@ The framework reports pressure in two ways. Each touch has its own, and there is
 ```sh
 swift run -c release SelfTest              # checks
 swift run -c release Grampad --try-log /tmp/log   # logs and deletes a made-up item, off the screen
+swift run -c release SelfTest --replay <file>   # runs a weighing from ~/Library/Logs/Grampad again
 swift run -c release Grampad --listen 10   # prints what the trackpad reports for 10 seconds
 ```
 

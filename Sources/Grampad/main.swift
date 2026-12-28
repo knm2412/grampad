@@ -38,7 +38,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuI
     }
     /// The last ten weighings, to find out what went wrong with a reading. They stay on this Mac.
     private func writeLog() {
-        guard log.count > 1 else { return }
+        guard log.count > 1, !hidden else { return }
         let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Grampad")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true); let name = DateFormatter(); name.locale = Locale(identifier: "en_US_POSIX"); name.dateFormat = "yyyy-MM-dd HH-mm-ss"
         try? log.joined().write(to: dir.appendingPathComponent("weighing \(name.string(from: Date())).csv"), atomically: true, encoding: .utf8)
@@ -165,6 +165,7 @@ func shots(_ dir: String) {
     shot("finger") { weigh($0, 96, 0.8, finger: true) }
     shot("landing-small", NSSize(width: 700, height: 580)) { weigh($0, 1204, 0.35); $0.unit = .oz; $0.saved = Array(repeating: 1204, count: 12) }
     shot("rough-small", NSSize(width: 700, height: 580)) { v in v.on = true; for (i, g) in [90, 200, 340, 400, 410, 405, 408, 410, 300, 200, 90].enumerated() { v.scale.feed(Double(i) * 0.012, force: Force(grams: Double(g), x: 0.4, y: 0.5)) }; for i in 0..<120 { v.scale.tick(0.2 + Double(i) / 60); v.animate(1.0 / 60) } }
+    shot("below-small", NSSize(width: 700, height: 580)) { v in v.on = true; for i in 0..<60 { v.scale.feed(Double(i) / 100, contacts: [Contact(id: 1, x: 0.3, y: 0.4, pressure: 0)]); v.scale.feed(Double(i) / 100, force: Force(grams: 0, x: 0.5, y: 0.5)) } }
     shot("heavy-wide", NSSize(width: 1400, height: 860)) { weigh($0, 2210) }
     func pile(_ v: ScaleView) { weigh(v, 182); v.scale.tick(5); v.scale.tick(6); v.scale.reset(); v.on = false }
     shot("ask") { pile($0); $0.asking = 182; $0.card.ask() }

@@ -1,6 +1,21 @@
 import Foundation
 import ScaleCore
 
+/// SelfTest --replay <weighing log>: runs a recorded weighing through the scale again and prints what it would show now.
+if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--replay" {
+    let s = Scale(); var start: Double?, clock = 0.0, was = ""
+    func look() { let now = s.belowZero ? "BELOW ZERO" : s.missed ? "DID NOT COUNT" : s.finger ? "finger" : s.locked ? "weighed \(s.grams) g, tries \(s.tries.map { Int($0.rounded()) })" : "-"; if now != was { was = now; print(String(format: "%7.2f  ", clock - (start ?? clock)) + now) } }
+    for line in try String(contentsOfFile: CommandLine.arguments[2], encoding: .utf8).split(separator: "\n").dropFirst() {
+        let p = line.split(separator: ",", omittingEmptySubsequences: false).map(String.init); guard let t = Double(p[0]) else { continue }; if start == nil { start = t; clock = t }
+        while clock + 1.0 / 60 < t { clock += 1.0 / 60; s.tick(clock); look() }; clock = t
+        if p[1] == "force" { let v = p[2].split(separator: " ").compactMap { Double($0) }; s.feed(t, force: Force(grams: v[0], x: v[1], y: v[2])) }
+        else if p[1] == "touch" { s.feed(t, contacts: p[2].split(separator: " ").compactMap { let c = $0.split(separator: ":").compactMap { Double($0) }; let finger = (3...5).contains(Int(c[1])); return c[2] > 0 || finger && c[2] == 0 ? Contact(id: Int(c[0]), x: 0.5, y: 0.5, pressure: c[2], finger: finger) : nil }) }
+        else if p[1] == "space" { s.rezero() } else if p[1] == "drop" { _ = s.dropTry() }
+        look()
+    }
+    for _ in 0..<120 { clock += 1.0 / 60; s.tick(clock); look() }; exit(0)
+}
+
 var bad: Int32 = 0
 func ok(_ c: Bool, _ s: String) { print((c ? "ok    " : "FAIL  ") + s); if !c { bad += 1 } }
 
@@ -35,7 +50,16 @@ do { // Two real weighings of one item, from the log of 28 December 2026. The fi
     let one = Bench(), two = Bench(); wake(one, item: 54, after: [55, 52, 52, 47, 46, 45, 40, 41, 42, 39, 38, 38, 35, 36, 36, 32, 32, 32, 29, 29, 29, 25, 25, 25, 22, 22, 22, 19, 19, 16, 13, 12, 10, 8, 5, 2, 0, 1, 4, 5]); wake(two, item: 53, after: [54, 51])
     ok(near(one.s.grams, 53, 1.1) && near(two.s.grams, 53, 1.1) && near(one.s.grams, two.s.grams, 1.1), "Real weighings agree: \(one.s.grams) and \(two.s.grams) g") }
 do { let b = Bench(); wake(b, item: 142); ok(b.s.locked && near(b.s.last, 142, 5) && near(b.s.grams, 142, 5), "The fade after the lift is ignored: \(b.s.grams) g"); let g = b.s.grams; b.quiet(20); ok(b.s.grams == g, "The number is locked, not drifting")
-    b.s.rezero(); ok(b.s.empty && !b.s.zeroing, "A weighed bowl can be zeroed"); wake(b, item: 192, after: [192, 192]); ok(near(b.s.grams, 50, 6), "And filled") }
+    b.s.rezero(); ok(b.s.empty && !b.s.zeroing, "A weighed bowl can be zeroed"); wake(b, item: 50, after: [50, 50]); ok(near(b.s.grams, 50, 1), "And filled: the sleeping pad took the bowl off itself, so it is not taken off twice: \(b.s.grams) g") }
+/// A finger rests, then an item lands beside it and the finger lifts. `below` is how far under zero the pad is, and it never reports less than 0.
+func rest(_ b: Bench, finger: Double, item: Double, below: Double = 0, before: Double = 0.8) {
+    func f(_ g: Double, _ hand: Bool) { b.t += 0.008; let g = max(0, g - below).rounded(); b.s.feed(b.t, force: Force(grams: g, x: 0.5, y: 0.5)); b.s.feed(b.t, contacts: hand ? [Contact(id: 1, x: 0.2, y: 0.3, pressure: g)] : []); b.s.tick(b.t) }
+    for _ in 0..<Int(before / 0.008) { f(finger, true) }; if item > 0 { for _ in 0..<80 { f(finger + item, true) } }; for i in 0..<30 { f(item * (1 - Double(i) / 40), false) }; b.quiet(1.5)
+}
+do { let b = Bench(); rest(b, finger: 14, item: 54); ok(near(b.s.grams, 54, 3) && b.s.tries.count == 1 && !b.s.missed, "A pad at zero weighs"); let good = b.s.grams
+    rest(b, finger: 14, item: 54, below: 22); ok(b.s.missed && b.s.tries.count == 1 && b.s.empty && b.s.last == good, "A pad below zero does not count a try that is too light"); b.quiet(3); ok(b.s.missed && b.s.tries.count == 1, "Nor later")
+    rest(b, finger: 14, item: 0, below: 22, before: 0.15); ok(!b.s.missed && b.s.empty, "A tap clears it"); rest(b, finger: 14, item: 54); ok(b.s.tries.count == 2 && b.s.grams == good, "And the next try reads the same as the first: \(b.s.grams) g")
+    rest(b, finger: 14, item: 54, below: 10); ok(b.s.missed && b.s.tries.count == 2, "A little below zero is noticed right after an item"); let c = Bench(); rest(c, finger: 4, item: 54); ok(c.s.tries.count == 1, "A light finger on an empty pad is fine") }
 do { let b = Bench(); wake(b, item: 60, after: []); ok(near(b.s.last, 60, 2), "One reading after the lift is enough"); wake(b, item: 0); ok(b.s.empty, "Touching the empty trackpad brings it back to 0") }
 do { let b = Bench(); wake(b, item: 400, after: Array(repeating: 400, count: 100), sensed: true); ok(b.s.locked && near(b.s.grams, 400, 2), "A big item the trackpad still senses locks too"); b.hold(1.5, 480); ok(near(b.s.grams, 480, 2), "Adding more to it shows") }
 do { let b = Bench(); var shown: [Double] = []; for g in [53.0, 31, 53, 55] { wake(b, item: g, after: [g, g, g, g]); shown.append(b.s.grams); ok(b.s.tries.count == shown.count, "Try \(shown.count) is counted"); wake(b, item: 0) }
